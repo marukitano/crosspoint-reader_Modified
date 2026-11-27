@@ -184,18 +184,23 @@ BitmapPlacement calculateBitmapPlacement(const int bitmapWidth, const int bitmap
   return placement;
 }
 
-// Thickness of each comic in the pile, and how far that comic sits in from the cover width.
-constexpr int kComicSlabThickness[] = {22, 16, 28, 18, 24, 14, 20};
-constexpr int kComicSlabInset[] = {0, 5, 3, 8, 2, 6, 4};
+// Side view of a comic stack, in pixels of a 244-row sample. Even runs are the bright
+// page block, odd runs are the darker printed edge. Scaled to whatever strip is left
+// under the cover. This is the rhythm of that view, not a copy of a photograph.
+constexpr uint8_t kStackRuns[] = {17, 9, 10, 8, 37, 2, 1, 9, 13, 7, 9, 20, 6, 6, 13, 12, 25, 2, 30, 8};
+constexpr int kStackRunCount = sizeof(kStackRuns) / sizeof(kStackRuns[0]);
+constexpr int kStackSample = 244;
+static_assert(kStackRunCount == 20, "stack run table");
+static_assert(17 + 9 + 10 + 8 + 37 + 2 + 1 + 9 + 13 + 7 + 9 + 20 + 6 + 6 + 13 + 12 + 25 + 2 + 30 + 8 == kStackSample,
+              "stack sample height");
 
-// 0 black, 1 dark gray, 2 light gray, 3 white. Matches Bitmap gray levels.
-// A slab is a dark cover-board, a quiet page block, then a dark crack before the next comic.
-uint8_t comicStackLevel(const int at, const int thickness) {
-  if (thickness <= 3 || at == 0) return 0;
-  if (at < 3) return 0;
-  if (at >= thickness - 2) return 1;
-  if (((at - 3) % 5) == 4) return 3;
-  return 2;
+uint32_t stackMix(uint32_t n) {
+  n ^= n >> 16;
+  n *= 0x7feb352du;
+  n ^= n >> 15;
+  n *= 0x846ca68bu;
+  n ^= n >> 16;
+  return n;
 }
 
 // The side of a comic stack under a top-aligned cover.
@@ -204,39 +209,54 @@ void drawComicStackEdge(GfxRenderer& renderer, const int x, const int y, const i
   if (width <= 0 || height < 2) return;
   const auto mode = renderer.getRenderMode();
   const bool absolute = renderer.grayPlanesAreAbsolute();
-  constexpr int kSlabCount = sizeof(kComicSlabThickness) / sizeof(kComicSlabThickness[0]);
 
   const auto paintRow = [&](const int rowX, const int rowY, const int rowWidth, const uint8_t level) {
     if (rowWidth <= 0) return;
     if (!grayscale || mode == GfxRenderer::BW) {
-      // Grayscale base paints every non-white level black; the planes lighten them.
-      // A 1-bit sleep screen only keeps the dark rules, so the paper stays white.
+      // Grayscale base: every non-white level is black, and white has to clear a row that
+      // was already painted. A 1-bit screen keeps only the dark edges.
       const bool black = grayscale ? level < 3 : level <= 1;
-      if (black) renderer.fillRect(rowX, rowY, rowWidth, 1, true);
+      renderer.fillRect(rowX, rowY, rowWidth, 1, black);
       return;
     }
     const auto pixel = grayPlanePixel(level, mode == GfxRenderer::GRAYSCALE_MSB, absolute);
     if (pixel.write) renderer.fillRect(rowX, rowY, rowWidth, 1, pixel.black);
   };
 
-  int row = y;
-  const int end = y + height;
-  int slab = 0;
-  int inset = 0;
-  while (row < end) {
-    const int room = end - row;
-    int thickness = kComicSlabThickness[slab % kSlabCount];
-    if (thickness > room) thickness = room;
-    inset = kComicSlabInset[slab % kSlabCount];
-    if (inset * 2 >= width) inset = 0;
-    const int rowWidth = width - inset * 2;
-    for (int at = 0; at < thickness; ++at) {
-      paintRow(x + inset, row + at, rowWidth, comicStackLevel(at, thickness));
+  for (int i = 0; i < height; ++i) {
+    const int src = height >= kStackSample ? (i % kStackSample) : (i * kStackSample / height);
+    int runStart = 0;
+    int runIndex = 0;
+    for (int run = 0; run < kStackRunCount; ++run) {
+      if (src < runStart + kStackRuns[run]) {
+        runIndex = run;
+        break;
+      }
+      runStart += kStackRuns[run];
     }
-    row += thickness;
-    ++slab;
+    const bool paper = (runIndex % 2) == 0;
+    const int at = src - runStart;
+    const uint8_t level = paper ? ((at % 3) == 2 ? 2 : 3) : ((at % 2) == 0 ? 0 : 1);
+
+    const uint32_t salt = stackMix(static_cast<uint32_t>(y + i) * 2u + 1u);
+    int left = static_cast<int>(salt % 5u);
+    int right = static_cast<int>((salt >> 8) % 5u);
+    if (left + right >= width) {
+      left = 0;
+      right = 0;
+    }
+    const int rowWidth = width - left - right;
+    const int rowY = y + i;
+    paintRow(x + left, rowY, rowWidth, level);
+
+    // Short marks, like print and scuffs on the page edge. Not a full stripe.
+    if (rowWidth > 24 && ((paper && (salt % 7u) == 0) || (!paper && (salt % 5u) == 0))) {
+      const int seg = 6 + static_cast<int>((salt >> 4) % 22u);
+      const int room = rowWidth - seg;
+      const int sx = room > 0 ? static_cast<int>((salt >> 12) % static_cast<uint32_t>(room)) : 0;
+      paintRow(x + left + sx, rowY, seg, paper ? 0 : 3);
+    }
   }
-  paintRow(x + inset, end - 1, width - inset * 2, 0);
 }
 
 bool parseOverlayBmpHeader(HalFile& file, OverlayBmpInfo& info, const bool logErrors) {
