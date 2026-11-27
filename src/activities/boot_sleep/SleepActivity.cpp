@@ -184,6 +184,61 @@ BitmapPlacement calculateBitmapPlacement(const int bitmapWidth, const int bitmap
   return placement;
 }
 
+// Thickness of each comic in the pile, and how far that comic sits in from the cover width.
+constexpr int kComicSlabThickness[] = {22, 16, 28, 18, 24, 14, 20};
+constexpr int kComicSlabInset[] = {0, 5, 3, 8, 2, 6, 4};
+
+// 0 black, 1 dark gray, 2 light gray, 3 white. Matches Bitmap gray levels.
+// A slab is a dark cover-board, a quiet page block, then a dark crack before the next comic.
+uint8_t comicStackLevel(const int at, const int thickness) {
+  if (thickness <= 3 || at == 0) return 0;
+  if (at < 3) return 0;
+  if (at >= thickness - 2) return 1;
+  if (((at - 3) % 5) == 4) return 3;
+  return 2;
+}
+
+// The side of a comic stack under a top-aligned cover.
+void drawComicStackEdge(GfxRenderer& renderer, const int x, const int y, const int width, const int height,
+                        const bool grayscale) {
+  if (width <= 0 || height < 2) return;
+  const auto mode = renderer.getRenderMode();
+  const bool absolute = renderer.grayPlanesAreAbsolute();
+  constexpr int kSlabCount = sizeof(kComicSlabThickness) / sizeof(kComicSlabThickness[0]);
+
+  const auto paintRow = [&](const int rowX, const int rowY, const int rowWidth, const uint8_t level) {
+    if (rowWidth <= 0) return;
+    if (!grayscale || mode == GfxRenderer::BW) {
+      // Grayscale base paints every non-white level black; the planes lighten them.
+      // A 1-bit sleep screen only keeps the dark rules, so the paper stays white.
+      const bool black = grayscale ? level < 3 : level <= 1;
+      if (black) renderer.fillRect(rowX, rowY, rowWidth, 1, true);
+      return;
+    }
+    const auto pixel = grayPlanePixel(level, mode == GfxRenderer::GRAYSCALE_MSB, absolute);
+    if (pixel.write) renderer.fillRect(rowX, rowY, rowWidth, 1, pixel.black);
+  };
+
+  int row = y;
+  const int end = y + height;
+  int slab = 0;
+  int inset = 0;
+  while (row < end) {
+    const int room = end - row;
+    int thickness = kComicSlabThickness[slab % kSlabCount];
+    if (thickness > room) thickness = room;
+    inset = kComicSlabInset[slab % kSlabCount];
+    if (inset * 2 >= width) inset = 0;
+    const int rowWidth = width - inset * 2;
+    for (int at = 0; at < thickness; ++at) {
+      paintRow(x + inset, row + at, rowWidth, comicStackLevel(at, thickness));
+    }
+    row += thickness;
+    ++slab;
+  }
+  paintRow(x + inset, end - 1, width - inset * 2, 0);
+}
+
 bool parseOverlayBmpHeader(HalFile& file, OverlayBmpInfo& info, const bool logErrors) {
   if (!file) return false;
   if (!file.seek(0)) return false;
@@ -878,14 +933,31 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.displayBuffer(kSleepClean);
 }
 
-void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool preserveBackground) const {
+void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool preserveBackground,
+                                            const bool pageStack) const {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
   const auto placement = calculateBitmapPlacement(bitmap.getWidth(), bitmap.getHeight(), renderer);
-  const int x = placement.x;
-  const int y = placement.y;
+  int x = placement.x;
+  int y = placement.y;
   const float cropX = placement.cropX;
   const float cropY = placement.cropY;
+  // Fit covers are smaller than the panel. Sit the cover on the top edge and use the
+  // strip below it as the page block of a comic stack. Crop already fills the panel.
+  int stackX = 0;
+  int stackY = 0;
+  int stackW = 0;
+  int stackH = 0;
+  const bool drawStack = pageStack && !preserveBackground && cropX == 0.0f && cropY == 0.0f &&
+                         bitmap.getWidth() <= pageWidth && bitmap.getHeight() + 2 <= pageHeight;
+  if (drawStack) {
+    x = (pageWidth - bitmap.getWidth()) / 2;
+    y = 0;
+    stackX = x;
+    stackY = bitmap.getHeight();
+    stackW = bitmap.getWidth();
+    stackH = pageHeight - bitmap.getHeight();
+  }
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
@@ -899,6 +971,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     renderer.displayBuffer(kSleepClean);
     return;
   }
+  if (drawStack) drawComicStackEdge(renderer, stackX, stackY, stackW, stackH, hasGreyscale);
 
   if (!preserveBackground &&
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::INVERTED_BLACK_AND_WHITE) {
@@ -958,6 +1031,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
         ready = false;
         break;
       }
+      if (drawStack) drawComicStackEdge(renderer, stackX, stackY, stackW, stackH, true);
       if (plane == GfxRenderer::GRAYSCALE_LSB)
         renderer.copyGrayscaleLsbBuffers();
       else
@@ -1064,10 +1138,11 @@ void SleepActivity::renderTransparentCustomSleepScreen() const {
 
   LOG_ERR("SLP", "No valid transparent sleep overlay found");
   if (overlayCover) {
-    // Show the plain cover.
+    // No overlay file. Show the plain cover the same way Cover mode does, including the page stack.
     const Bitmap& cover = *overlayCover;
     overlayCover = nullptr;
-    if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover);
+    const bool pageStack = SETTINGS.sleepScreenCoverMode != CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+    if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover, false, pageStack);
   }
   renderDefaultSleepScreen();
 }
@@ -1128,14 +1203,12 @@ void SleepActivity::renderCoverSleepScreen() const {
     }
     const bool landscape =
         coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
-    // Anpassen letterboxes. For EPUBs, stretch the short axis so the cover fills the screen.
-    const bool fillScreen = epub && !cropped;
-    if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape, fillScreen)) {
+    if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape)) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return (this->*renderNoCoverSleepScreen)();
     }
 
-    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds, landscape, fillScreen);
+    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds, landscape);
   } else {
     return (this->*renderNoCoverSleepScreen)();
   }
@@ -1146,11 +1219,13 @@ void SleepActivity::renderCoverSleepScreen() const {
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
       if (withOverlay) overlayCover = &bitmap;
+      // Zuschnitt fills the panel. Anpassen leaves a strip; book covers use it as a page stack.
+      const bool pageStack = !cropped && !withOverlay;
       if (coverRotation == CrossPointSettings::ROTATE_0) {
-        renderBitmapSleepScreen(bitmap);
+        renderBitmapSleepScreen(bitmap, false, pageStack);
       } else {
         const SleepCoverOrientation orientation(renderer, coverRotation);
-        renderBitmapSleepScreen(bitmap);
+        renderBitmapSleepScreen(bitmap, false, pageStack);
       }
       overlayCover = nullptr;
       return;

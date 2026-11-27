@@ -799,9 +799,9 @@ const std::string& Epub::getLanguage() const {
   return bookMetadataCache->coreMetadata.language;
 }
 
-std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds, bool landscape, bool fillScreen) const {
+std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds, bool landscape) const {
   const auto coverFileName = std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") +
-                             (cropped ? "_crop" : "") + (landscape ? "_land" : "") + (fillScreen ? "_fill" : "");
+                             (cropped ? "_crop" : "") + (landscape ? "_land" : "");
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
@@ -877,8 +877,8 @@ bool generateGifBmp(const Epub& epub, const std::string& href, const std::string
 }
 }  // namespace
 
-bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscape, bool fillScreen) const {
-  const auto coverBmpPath = getCoverBmpPath(cropped, originalThresholds, landscape, fillScreen);
+bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscape) const {
+  const auto coverBmpPath = getCoverBmpPath(cropped, originalThresholds, landscape);
   // Already generated, return true
   if (Storage.exists(coverBmpPath.c_str())) {
     return true;
@@ -915,7 +915,7 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
       return false;
     }
     const bool success =
-        JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, originalThresholds, landscape, fillScreen);
+        JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, originalThresholds, landscape);
     // Explicitly close() files before calling Storage.remove()
     coverJpg.close();
     coverBmp.close();
@@ -945,7 +945,7 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
       return false;
     }
     const bool success =
-        PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, originalThresholds, landscape, fillScreen);
+        PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, originalThresholds, landscape);
     // Explicitly close() files before calling Storage.remove()
     coverPng.close();
     coverBmp.close();
@@ -960,11 +960,10 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
   }
 
   if (FsHelpers::hasGifExtension(coverImageHref)) {
-    return generateGifBmp(*this, coverImageHref, coverBmpPath,
-                          [cropped, originalThresholds, landscape, fillScreen](HalFile& gif, Print& bmp) {
-                            return GifToBmpConverter::gifFileToBmpStream(gif, bmp, cropped, originalThresholds,
-                                                                         landscape, fillScreen);
-                          });
+    return generateGifBmp(
+        *this, coverImageHref, coverBmpPath, [cropped, originalThresholds, landscape](HalFile& gif, Print& bmp) {
+          return GifToBmpConverter::gifFileToBmpStream(gif, bmp, cropped, originalThresholds, landscape);
+        });
   }
 
   LOG_ERR("EBP", "Cover image is not a supported format, skipping");

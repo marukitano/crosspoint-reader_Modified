@@ -72,10 +72,8 @@ class Epub {
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;
-  std::string getCoverBmpPath(bool cropped = false, bool originalThresholds = false, bool landscape = false,
-                              bool fillScreen = false) const;
-  bool generateCoverBmp(bool cropped = false, bool originalThresholds = false, bool landscape = false,
-                        bool fillScreen = false) const;
+  std::string getCoverBmpPath(bool cropped = false, bool originalThresholds = false, bool landscape = false) const;
+  bool generateCoverBmp(bool cropped = false, bool originalThresholds = false, bool landscape = false) const;
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height) const;

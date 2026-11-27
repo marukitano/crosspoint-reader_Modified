@@ -227,7 +227,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Cover + Transparent" - The transparent overlay image drawn over the cover of the last opened book, falls back to "Transparent" behavior if there is no book cover
 - **Sleep Screen Cover Mode**: How to display the book cover or custom sleep image:
   
-  - "Fit" (default) - Scale the image to fit centered on the screen, padding with white borders as necessary. EPUB covers are stretched to fill the screen instead
+  - "Fit" (default) - Scale the image to fit. Custom images stay centered, with white borders where needed. A book cover sits flush with the top; the space below is the page edge of a stack. A transparent overlay keeps that cover centered underneath it
   - "Crop" - Scale the image and crop as necessary to try to fill the screen
 
 - **Sleep Screen Cover Filter**: What filter will be applied to the book cover when "Cover" sleep screen is selected:
@@ -602,7 +602,7 @@ The **Sleep Screen** setting controls what is displayed when the device goes to 
 
 When using **Custom**, **Cover**, **Cover + Custom** or **Cover + Transparent**, two additional settings apply:
 
-- **Sleep Screen Cover Mode**: **Fit** (scale to fit, white borders; EPUB covers stretch to fill the screen) or **Crop** (scale and crop to fill the screen).
+- **Sleep Screen Cover Mode**: **Fit** (scale to fit; a book cover sits on a page-edge stack, custom images and a cover under a transparent overlay stay centered with white borders) or **Crop** (scale and crop to fill the screen).
 - **Sleep Screen Cover Filter**: **None** (grayscale), **Contrast** (black & white), or **Inverted** (inverted black & white).
 
 #### Custom images
