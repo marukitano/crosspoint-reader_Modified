@@ -9,6 +9,7 @@ class GifToBmpConverter {
                                          bool oneBit, bool crop = true, bool originalThresholds = false);
 
  public:
-  static bool gifFileToBmpStream(HalFile& gifFile, Print& bmpOut, bool crop = true, bool originalThresholds = false);
+  static bool gifFileToBmpStream(HalFile& gifFile, Print& bmpOut, bool crop = true, bool originalThresholds = false,
+                                 bool landscape = false);
   static bool gifFileTo1BitBmpStreamWithSize(HalFile& gifFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight);
 };

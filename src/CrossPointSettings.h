@@ -34,6 +34,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
+  // Quarter turns clockwise from the portrait sleep image. 90° and 270° are the
+  // two landscape panel orientations; 180° is portrait upside down.
+  enum SLEEP_SCREEN_COVER_ROTATION {
+    ROTATE_0 = 0,
+    ROTATE_90 = 1,
+    ROTATE_180 = 2,
+    ROTATE_270 = 3,
+    SLEEP_SCREEN_COVER_ROTATION_COUNT
+  };
   enum SLEEP_SCREEN_COVER_FILTER {
     NO_FILTER = 0,
     BLACK_AND_WHITE = 1,
@@ -262,6 +271,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t screenInverted = 0;
   // Sleep screen cover mode settings
   uint8_t sleepScreenCoverMode = FIT;
+  // EPUB sleep-cover rotation only. XTC/CBZ covers ignore this.
+  uint8_t sleepScreenCoverRotation = ROTATE_0;
   // Sleep screen cover filter
   uint8_t sleepScreenCoverFilter = NO_FILTER;
   // Status bar settings

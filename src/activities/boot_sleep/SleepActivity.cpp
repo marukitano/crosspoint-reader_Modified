@@ -682,6 +682,38 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
+// Rotates the sleep-cover draw clockwise from portrait and puts the renderer back.
+// 90° and 270° are full-bleed only when the cover BMP was generated at landscape size.
+class SleepCoverOrientation {
+ public:
+  SleepCoverOrientation(GfxRenderer& renderer, uint8_t rotation)
+      : renderer(renderer), previous(renderer.getOrientation()) {
+    switch (rotation) {
+      case CrossPointSettings::ROTATE_90:
+        renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
+        break;
+      case CrossPointSettings::ROTATE_180:
+        renderer.setOrientation(GfxRenderer::Orientation::PortraitInverted);
+        break;
+      case CrossPointSettings::ROTATE_270:
+        renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+        break;
+      default:
+        renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+        break;
+    }
+  }
+
+  ~SleepCoverOrientation() { renderer.setOrientation(previous); }
+
+  SleepCoverOrientation(const SleepCoverOrientation&) = delete;
+  SleepCoverOrientation& operator=(const SleepCoverOrientation&) = delete;
+
+ private:
+  GfxRenderer& renderer;
+  GfxRenderer::Orientation previous;
+};
+
 }  // namespace
 
 void SleepActivity::onEnter() {
@@ -1063,6 +1095,8 @@ void SleepActivity::renderCoverSleepScreen() const {
   const bool originalThresholds = useOriginalCoverThresholds(renderer);
   std::string coverBmpPath;
   bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  // XTC covers (CBZ converted to XTC included) already match the panel. Only EPUB covers rotate.
+  uint8_t coverRotation = CrossPointSettings::ROTATE_0;
 
   // Check if the current book is XTC, TXT, or EPUB
   if (FsHelpers::hasXtcExtension(APP_STATE.openEpubPath)) {
@@ -1088,12 +1122,18 @@ void SleepActivity::renderCoverSleepScreen() const {
       return (this->*renderNoCoverSleepScreen)();
     }
 
-    if (!lastEpub.generateCoverBmp(cropped, originalThresholds)) {
+    const bool epub = FsHelpers::hasEpubExtension(APP_STATE.openEpubPath);
+    if (epub && SETTINGS.sleepScreenCoverRotation < CrossPointSettings::SLEEP_SCREEN_COVER_ROTATION_COUNT) {
+      coverRotation = SETTINGS.sleepScreenCoverRotation;
+    }
+    const bool landscape =
+        coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
+    if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape)) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return (this->*renderNoCoverSleepScreen)();
     }
 
-    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
+    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds, landscape);
   } else {
     return (this->*renderNoCoverSleepScreen)();
   }
@@ -1104,7 +1144,12 @@ void SleepActivity::renderCoverSleepScreen() const {
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
       if (withOverlay) overlayCover = &bitmap;
-      renderBitmapSleepScreen(bitmap);
+      if (coverRotation == CrossPointSettings::ROTATE_0) {
+        renderBitmapSleepScreen(bitmap);
+      } else {
+        const SleepCoverOrientation orientation(renderer, coverRotation);
+        renderBitmapSleepScreen(bitmap);
+      }
       overlayCover = nullptr;
       return;
     }
