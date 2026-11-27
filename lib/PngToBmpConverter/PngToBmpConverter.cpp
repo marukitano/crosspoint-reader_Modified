@@ -274,7 +274,7 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
 }
 
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds, bool fillScreen) {
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   // Verify PNG signature
@@ -442,6 +442,11 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
   int outWidth;
   int outHeight;
   if (!calculateBmpOutputSize(width, height, targetWidth, targetHeight, crop, outWidth, outHeight)) return false;
+  // Fit keeps the aspect and leaves bars. Fill stretches each axis to the screen.
+  if (fillScreen && !crop) {
+    outWidth = targetWidth;
+    outHeight = targetHeight;
+  }
   LOG_DBG("PNG", "Scaling %ux%u -> %dx%d (target %dx%d)", width, height, outWidth, outHeight, targetWidth,
           targetHeight);
 
@@ -485,12 +490,13 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
 }
 
 bool PngToBmpConverter::pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool crop, bool originalThresholds,
-                                           bool landscape) {
+                                           bool landscape, bool fillScreen) {
   // Portrait covers swap the panel axes. Landscape keeps the panel's own axes,
   // which matches GfxRenderer's landscape logical size.
   const int targetWidth = landscape ? display.getDisplayWidth() : display.getDisplayHeight();
   const int targetHeight = landscape ? display.getDisplayHeight() : display.getDisplayWidth();
-  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds,
+                                    fillScreen);
 }
 
 bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,

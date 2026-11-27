@@ -239,8 +239,8 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
-                                                     int targetHeight, bool oneBit, bool crop,
-                                                     bool originalThresholds) {
+                                                     int targetHeight, bool oneBit, bool crop, bool originalThresholds,
+                                                     bool fillScreen) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -293,6 +293,11 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
     outHeight = decodedSrcHeight;
   } else if (!calculateBmpOutputSize(srcWidth, srcHeight, targetWidth, targetHeight, crop, outWidth, outHeight)) {
     return false;
+  }
+  // Fit keeps the aspect and leaves bars. Fill stretches each axis to the screen.
+  if (fillScreen && !crop) {
+    outWidth = targetWidth;
+    outHeight = targetHeight;
   }
 
   const int scaleSrcWidth = decodedSrcWidth;
@@ -363,12 +368,13 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
 
 // Core function: Convert JPEG file to 2-bit BMP (uses default target size)
 bool JpegToBmpConverter::jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, bool crop, bool originalThresholds,
-                                             bool landscape) {
+                                             bool landscape, bool fillScreen) {
   // Portrait covers swap the panel axes. Landscape keeps the panel's own axes,
   // which matches GfxRenderer's landscape logical size.
   const int targetWidth = landscape ? display.getDisplayWidth() : display.getDisplayHeight();
   const int targetHeight = landscape ? display.getDisplayHeight() : display.getDisplayWidth();
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds,
+                                     fillScreen);
 }
 
 // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering

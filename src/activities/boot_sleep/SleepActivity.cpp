@@ -1128,12 +1128,14 @@ void SleepActivity::renderCoverSleepScreen() const {
     }
     const bool landscape =
         coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
-    if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape)) {
+    // Anpassen letterboxes. For EPUBs, stretch the short axis so the cover fills the screen.
+    const bool fillScreen = epub && !cropped;
+    if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape, fillScreen)) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return (this->*renderNoCoverSleepScreen)();
     }
 
-    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds, landscape);
+    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds, landscape, fillScreen);
   } else {
     return (this->*renderNoCoverSleepScreen)();
   }

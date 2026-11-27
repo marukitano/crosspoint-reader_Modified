@@ -127,7 +127,7 @@ constexpr size_t MIN_FREE_HEAP = GIF_DECODER_APPROX_SIZE + 32 * 1024;
 }  // namespace
 
 bool GifToBmpConverter::gifFileToBmpStreamInternal(HalFile& gifFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds, bool fillScreen) {
   LOG_DBG("GIF", "Converting GIF to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -168,6 +168,11 @@ bool GifToBmpConverter::gifFileToBmpStreamInternal(HalFile& gifFile, Print& bmpO
   if (!GifCommon::calculateLayout(ctx.srcWidth, ctx.srcHeight, targetWidth, targetHeight, crop, ctx.layout)) {
     LOG_ERR("GIF", "Invalid GIF output dimensions: %dx%d", targetWidth, targetHeight);
     return false;
+  }
+  // Fit keeps the aspect and leaves bars. Fill stretches each axis to the screen.
+  if (fillScreen && !crop) {
+    ctx.layout.width = targetWidth;
+    ctx.layout.height = targetHeight;
   }
   const uint32_t bitsPerPixel = oneBit ? 1 : 2;
   const uint32_t rowBytes = ((static_cast<uint32_t>(ctx.layout.width) * bitsPerPixel + 31) / 32) * 4;
@@ -224,12 +229,13 @@ bool GifToBmpConverter::gifFileToBmpStreamInternal(HalFile& gifFile, Print& bmpO
 }
 
 bool GifToBmpConverter::gifFileToBmpStream(HalFile& gifFile, Print& bmpOut, bool crop, bool originalThresholds,
-                                           bool landscape) {
+                                           bool landscape, bool fillScreen) {
   // Portrait covers swap the panel axes. Landscape keeps the panel's own axes,
   // which matches GfxRenderer's landscape logical size.
   const int targetWidth = landscape ? display.getDisplayWidth() : display.getDisplayHeight();
   const int targetHeight = landscape ? display.getDisplayHeight() : display.getDisplayWidth();
-  return gifFileToBmpStreamInternal(gifFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
+  return gifFileToBmpStreamInternal(gifFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds,
+                                    fillScreen);
 }
 
 bool GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(HalFile& gifFile, Print& bmpOut, int targetMaxWidth,
