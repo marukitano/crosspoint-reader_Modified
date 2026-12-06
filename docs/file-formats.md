@@ -907,3 +907,11 @@ Book moves rename the store and its `.deleted` journal (plus recovery sidecars)
 together. The stored source path is informational and is refreshed on the next
 save; the current file path selects the store. Local book deletion cleans up all
 of these sidecars but preserves the independent `My Clippings.txt` export.
+
+## X4 shelf image cache
+
+The preferred cover is `cover_shelf.bmp`, a panel-sized BMP with four indexed gray levels. It is used when the panel supports Direct or Absolute grayscale. Night mode uses the monochrome path.
+
+Each book's cache directory may contain `cover_shelf_v1.xtg`. It uses the XTG page format: a 22-byte little-endian page header followed by top-down 1-bit rows, with the most significant bit first and 1 representing white. The dimensions identify portrait or landscape. Firmware builds the raster with Atkinson dithering from the composed shelf BMP and publishes it after closing the temporary file. A missing or malformed XTG is rebuilt from the BMP when available. If the cache cannot be written, the firmware can display the dithered BMP directly.
+
+The desktop preparation script uses the 32-bit little-endian libstdc++ path hash used by the X4 firmware to place these files. It processes visible books directly in top-level stacks and uses an existing composed BMP when available. Covers built directly from source images may differ slightly in crop and resampling.

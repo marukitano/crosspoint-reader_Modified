@@ -11,7 +11,7 @@ class JpegToBmpConverter {
 
  public:
   static bool jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, bool crop = true, bool originalThresholds = false,
-                                  bool landscape = false);
+                                  bool landscape = false, int targetWidth = 0, int targetHeight = 0);
   // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
   static bool jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                               int targetMaxHeight);

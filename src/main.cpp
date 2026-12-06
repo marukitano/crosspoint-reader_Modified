@@ -569,6 +569,8 @@ static bool holdSleepWhileUsbPowered() {
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  APP_STATE.sleepHomeShelfPath.clear();
+  APP_STATE.sleepHomeShelfVisible = false;
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
@@ -914,6 +916,7 @@ void setup() {
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
+  const bool useX4ShelfHome = BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 && !UITheme::hasCoverGridHome();
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
@@ -936,18 +939,21 @@ void setup() {
     // through to the sleep-wake "resume reader" logic, which fires on stale
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
-  } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
-    // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
-    // crashed (indicated by readerActivityLoadCount > 0)
-    activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
+  } else if ((useX4ShelfHome && !isPersistedSleepWake) || APP_STATE.openEpubPath.empty() ||
+             !APP_STATE.lastSleepFromReader || mappedInputManager.isPressed(MappedInputManager::Button::Back) ||
+             APP_STATE.readerActivityLoadCount > 0) {
+    auto shelfStart = HomeShelfStart::Default;
+    if (useX4ShelfHome) {
+      shelfStart = isPersistedSleepWake ? HomeShelfStart::Resume : HomeShelfStart::FirstStack;
+    }
+    activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh, shelfStart);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
     const auto path = APP_STATE.openEpubPath;
     APP_STATE.openEpubPath = "";
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
-    activityManager.goToReader(path, allowFastInitialReaderRefresh);
+    activityManager.goToReader(path, allowFastInitialReaderRefresh, isPersistedSleepWake);
   }
 
   if (resume == BootResume::Silent) {

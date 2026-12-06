@@ -39,6 +39,9 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+  BrowseFiles,
+  OpenLibrary,
+  FileTransfer,
 };
 
 struct SettingInfo {

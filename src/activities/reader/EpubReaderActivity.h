@@ -132,6 +132,13 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
+  struct {
+    int spineIndex = -1;
+    int page = 0;
+    int pageCount = 0;
+    std::optional<uint32_t> visibleOffset;
+  } lastRenderedBookmark;
+
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
@@ -222,8 +229,12 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();
+  enum class BookmarkAction { Ensure, Toggle };
   void addBookmark();
-  void updateBookmarkFlag();
+  void bookmarkLastRenderedPage();
+  void changeBookmark(const CrossPointPosition& position, BookmarkAction action);
+  void openBookmarks(bool reopenMenuOnCancel);
+  void updateBookmarkFlag(std::optional<uint32_t> visibleOffset = std::nullopt);
 
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();
@@ -247,6 +258,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Protection error captured by loadBook() for handleLoadFailure(); the
   // failed Epub itself does not outlive loadBook().
   std::string loadProtectionError;
+  const bool resumeAfterSleep;
 
   bool loadBook() override;
   bool handleLoadFailure() override;
@@ -262,11 +274,13 @@ class EpubReaderActivity final : public ReaderActivity {
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
-                              bool allowFastInitialRefresh)
-      : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
+                              bool allowFastInitialRefresh, bool resumeAfterSleep)
+      : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh),
+        resumeAfterSleep(resumeAfterSleep) {}
   ~EpubReaderActivity() override;
 
   void loop() override;
+  void onExit() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;
 

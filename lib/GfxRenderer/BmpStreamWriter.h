@@ -18,8 +18,10 @@ class BmpStreamWriter {
   BmpStreamWriter(const BmpStreamWriter&) = delete;
   BmpStreamWriter& operator=(const BmpStreamWriter&) = delete;
 
-  bool begin(Print& output, int width, int height, bool oneBit, bool originalThresholds = false);
+  bool begin(Print& output, int width, int height, bool oneBit, bool originalThresholds = false, bool indexed = false);
   bool writeRow(const uint8_t* grayRow, int y);
+  // Pack levels 0..3 directly. The row is already quantized; do not dither it again.
+  bool writeIndexedRow(const uint8_t* indices, int y);
 
   int getWidth() const { return width; }
   int getHeight() const { return height; }
@@ -36,6 +38,8 @@ class BmpStreamWriter {
   std::unique_ptr<uint8_t[]> scratchRow;
   std::unique_ptr<AtkinsonDitherer> atkinsonDitherer;
   std::unique_ptr<Atkinson1BitDitherer> atkinson1BitDitherer;
+
+  bool writePackedRow(int y);
 };
 
 class GrayRowScaler {

@@ -26,6 +26,12 @@ class HomeActivity final : public Activity {
     if (hasPlugins) return HomeMenuItem::PLUGINS;
     return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
   }
+  enum class HomeFace { Shelf, Menu };
+  HomeFace face = HomeFace::Menu;
+  // Most recent reflowable book, and the sibling currently shown on the shelf.
+  std::string shelfPath;
+  int pagesUntilShelfRefresh = 1;
+
   bool hasContinueReading = false;
   int continueReadingProgress = -1;
   bool coverRendered = false;      // Track if cover has been rendered once
@@ -44,6 +50,7 @@ class HomeActivity final : public Activity {
   std::vector<RecentBook> recentBooks;
   const HomeMenuItem initialMenuItem;
   const bool cleanInitialRefresh;
+  const HomeShelfStart shelfStart;
 
   // Convert HomeMenuItem to menu index (used in onEnter)
   static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {
@@ -73,6 +80,10 @@ class HomeActivity final : public Activity {
     return HomeMenuItem::NONE;
   }
   void onRecentBookSelected(const std::string& path);
+  void loopShelf();
+  void stepShelf(bool previous);
+  void stepStack(bool previous);
+  bool renderShelf();
   void onFileBrowserOpen();
   void onLibraryOpen();
   void onSettingsOpen();
@@ -92,12 +103,15 @@ class HomeActivity final : public Activity {
 
  public:
   explicit HomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                        HomeMenuItem initialMenuItemValue = HomeMenuItem::NONE, bool cleanInitialRefresh = false)
+                        HomeMenuItem initialMenuItemValue = HomeMenuItem::NONE, bool cleanInitialRefresh = false,
+                        HomeShelfStart shelfStart = HomeShelfStart::Default)
       : Activity("Home", renderer, mappedInput),
         initialMenuItem(initialMenuItemValue),
-        cleanInitialRefresh(cleanInitialRefresh) {}
+        cleanInitialRefresh(cleanInitialRefresh),
+        shelfStart(shelfStart) {}
   void onEnter() override;
   void onExit() override;
+  void prepareForSleep() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool isHomeActivity() const override { return true; }

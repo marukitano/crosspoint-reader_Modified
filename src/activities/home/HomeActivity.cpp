@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -23,9 +24,17 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "ShelfCover.h"
+#include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/NextBookFinder.h"
+
+namespace {
+std::string joinChild(const std::string& folder, const std::string& name);
+std::string bookInStack(const std::string& folder);
+}  // namespace
 
 int HomeActivity::getMenuItemCount() const {
   int count = 4;  // File Browser, Library, File transfer, Settings
@@ -263,9 +272,59 @@ void HomeActivity::onEnter() {
 
   const auto base = static_cast<int>(recentBooks.size());
   selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  const bool useShelf = BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 && !UITheme::hasCoverGridHome();
+  if (useShelf && shelfStart != HomeShelfStart::Default) {
+    if (shelfStart == HomeShelfStart::Resume && !APP_STATE.sleepHomeShelfPath.empty() &&
+        FsHelpers::hasShelfBookExtension(APP_STATE.sleepHomeShelfPath) &&
+        Storage.exists(APP_STATE.sleepHomeShelfPath.c_str())) {
+      shelfPath = APP_STATE.sleepHomeShelfPath;
+    }
+    if (shelfPath.empty()) {
+      const std::string folder = NextBookFinder::findNeighborFolder("/", false);
+      const std::string name = NextBookFinder::findFirstShelfBook(folder);
+      if (!name.empty()) shelfPath = joinChild(folder, name);
+    }
+    if (!shelfPath.empty() && (shelfStart == HomeShelfStart::FirstStack || APP_STATE.sleepHomeShelfVisible)) {
+      face = HomeFace::Shelf;
+    }
+  } else if (useShelf) {
+    const bool recentIsShelf = !recentBooks.empty() && FsHelpers::hasShelfBookExtension(recentBooks.front().path);
+    if (recentBooks.empty() || recentIsShelf) {
+      // A stack is a folder directly on the card root. A loose file, or a book
+      // buried in a nested folder, is not where the shelf starts.
+      const auto inRootStack = [](const std::string& bookPath) {
+        const std::string folder = FsHelpers::extractFolderPath(bookPath);
+        return !folder.empty() && folder != "/" && FsHelpers::extractFolderPath(folder) == "/";
+      };
+      std::string path =
+          recentIsShelf && inRootStack(recentBooks.front().path) ? recentBooks.front().path : std::string();
+      if (path.empty()) {
+        for (const RecentBook& book : RECENT_BOOKS.getBooks()) {
+          if (!FsHelpers::hasShelfBookExtension(book.path)) continue;
+          if (!inRootStack(book.path)) continue;
+          path = book.path;
+          break;
+        }
+      }
+      if (path.empty()) {
+        const std::string inFolder = bookInStack(NextBookFinder::findNeighborFolder("/", false));
+        if (!inFolder.empty()) path = inFolder;
+      }
+      if (path.empty() && recentIsShelf) path = recentBooks.front().path;
+      if (!path.empty() && FsHelpers::hasShelfBookExtension(path)) {
+        shelfPath = std::move(path);
+        face = HomeFace::Shelf;
+      }
+    }
+  }
 
   // Trigger first update
   requestUpdate();
+}
+
+void HomeActivity::prepareForSleep() {
+  APP_STATE.sleepHomeShelfPath = shelfPath;
+  APP_STATE.sleepHomeShelfVisible = face == HomeFace::Shelf;
 }
 
 void HomeActivity::onExit() {
@@ -314,7 +373,187 @@ void HomeActivity::freeCoverBuffer() {
   coverBufferStored = false;
 }
 
+namespace {
+
+std::string joinChild(const std::string& folder, const std::string& name) {
+  if (folder == "/") return "/" + name;
+  return folder + "/" + name;
+}
+
+std::string folderName(const std::string& path) {
+  const auto slash = path.find_last_of('/');
+  if (slash == std::string::npos) return path;
+  return path.substr(slash + 1);
+}
+
+// Last book read in `folder`, if it is still one of the ten recents.
+// Otherwise the first file in natural order, the top of the stack.
+std::string bookInStack(const std::string& folder) {
+  if (folder.empty()) return {};
+  for (const RecentBook& book : RECENT_BOOKS.getBooks()) {
+    if (FsHelpers::extractFolderPath(book.path) != folder) continue;
+    if (!FsHelpers::hasShelfBookExtension(book.path)) continue;
+    return book.path;
+  }
+  const std::string name = NextBookFinder::findFirstShelfBook(folder);
+  if (name.empty()) return {};
+  return joinChild(folder, name);
+}
+
+// Align the front labels with the rocker label in each edge's local coordinates.
+void drawShelfChrome(GfxRenderer& renderer, const char* back, const char* confirm, const char* down, const char* up,
+                     const std::string& nextStack) {
+  const auto saved = renderer.getOrientation();
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  const int ascender = renderer.getTextHeight(SMALL_FONT_ID);
+  constexpr int hintDepth = 30;
+  constexpr int baselineInset = 9;
+  constexpr int buttonWidth = 80;
+  constexpr int cornerRadius = 6;
+  constexpr int narrowX[] = {58, 146, 254, 342};
+  constexpr int wideX[] = {65, 157, 291, 383};
+  const int buttonTop = pageHeight - hintDepth;
+  const int textY = pageHeight - baselineInset - ascender;
+  const int* xs = pageWidth >= 528 ? wideX : narrowX;
+  const char* labels[] = {back, confirm, down, up};
+
+  for (int i = 0; i < 4; i++) {
+    renderer.fillRoundedRect(xs[i], buttonTop, buttonWidth, hintDepth, cornerRadius, true, true, false, false,
+                             Color::White);
+    if (labels[i] == nullptr || labels[i][0] == '\0') continue;
+    renderer.drawRoundedRect(xs[i], buttonTop, buttonWidth, hintDepth, 1, cornerRadius, true, true, false, false, true);
+    const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
+    renderer.drawText(SMALL_FONT_ID, xs[i] + (buttonWidth - 1 - textWidth) / 2, textY, labels[i]);
+  }
+
+  // One label over both halves of the right-hand rocker. Either key opens this folder.
+  if (!nextStack.empty()) {
+    constexpr int rockerTop = 345;
+    constexpr int rockerHeight = 78 + 5 + 78;
+    constexpr int endPad = 2;
+    const int x = pageWidth - hintDepth;
+    renderer.fillRoundedRect(x, rockerTop, hintDepth, rockerHeight, cornerRadius, true, false, true, false,
+                             Color::White);
+    renderer.drawRoundedRect(x, rockerTop, hintDepth, rockerHeight, 1, cornerRadius, true, false, true, false, true);
+    const std::string shown = renderer.truncatedText(SMALL_FONT_ID, nextStack.c_str(), rockerHeight - 2 * endPad);
+    const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, shown.c_str());
+    const int textX = pageWidth - baselineInset - ascender;
+    const int anchorY = rockerTop + (rockerHeight + textWidth) / 2;
+    renderer.drawTextRotated90CW(SMALL_FONT_ID, textX, anchorY, shown.c_str());
+  }
+
+  renderer.setOrientation(saved);
+}
+
+template <typename DrawChrome>
+bool drawGrayscaleShelf(GfxRenderer& renderer, const std::string& path, DrawChrome drawChrome) {
+  if (path.empty()) return false;
+  const auto mode = renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Direct).supported()
+                        ? HalDisplay::GrayscaleMode::Direct
+                        : HalDisplay::GrayscaleMode::Absolute;
+  const auto caps = renderer.grayscaleCapabilities(mode);
+  // Both planes supply the complete frame. A separate base would paint the previous frame first.
+  if (!caps.supported() || caps.base != HalDisplay::GrayscaleBase::Combined) return false;
+
+  HalFile file;
+  if (!Storage.openFileForRead("HOME", path, file)) return false;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || !bitmap.hasPackedGrayRows()) return false;
+  const int width = bitmap.getWidth();
+  const int height = bitmap.getHeight();
+  if (width == renderer.getDisplayWidth() && height == renderer.getDisplayHeight()) {
+    renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
+  } else if (width != renderer.getScreenWidth() || height != renderer.getScreenHeight()) {
+    return false;
+  }
+
+  if (file.size() <
+      static_cast<uint64_t>(bitmap.getDataOffset()) + static_cast<uint64_t>(bitmap.getRowBytes()) * height)
+    return false;
+  if (!renderer.displayGrayscaleBase(mode)) return false;
+  for (const auto plane : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    renderer.clearScreen();
+    renderer.setRenderMode(plane);
+    if (bitmap.rewindToData() != BmpReaderError::Ok || !renderer.drawBitmap(bitmap, 0, 0, width, height)) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      return false;
+    }
+    drawChrome();
+    if (plane == GfxRenderer::GRAYSCALE_LSB) {
+      renderer.copyGrayscaleLsbBuffers();
+    } else {
+      renderer.copyGrayscaleMsbBuffers();
+    }
+  }
+  renderer.displayGrayBuffer();
+  renderer.setRenderMode(GfxRenderer::BW);
+
+  // Preserve a complete frame for screenshots and standby while the panel shows 4 levels.
+  renderer.clearScreen();
+  if (bitmap.rewindToData() == BmpReaderError::Ok && renderer.drawBitmap(bitmap, 0, 0, width, height)) {
+    drawChrome();
+    renderer.cleanupGrayscaleWithFrameBuffer();
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+void HomeActivity::stepShelf(const bool previous) {
+  const std::string name = NextBookFinder::findNeighborBook(shelfPath, previous);
+  if (name.empty()) return;
+  const std::string folder = FsHelpers::extractFolderPath(shelfPath);
+  shelfPath = joinChild(folder, name);
+  requestUpdate();
+}
+
+void HomeActivity::stepStack(const bool previous) {
+  const std::string folder = NextBookFinder::findNeighborFolder(shelfPath, previous);
+  if (folder.empty()) return;
+
+  std::string path = bookInStack(folder);
+  if (path.empty()) return;
+
+  shelfPath = std::move(path);
+  requestUpdate();
+}
+
+void HomeActivity::loopShelf() {
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    activityManager.goToSettings();
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (!shelfPath.empty()) onRecentBookSelected(shelfPath);
+    return;
+  }
+  // Front labels, left to right: control, go, down, up.
+  // "down" is the higher number, "up" the lower one.
+  // Either side key opens the next folder. The rocker carries one label.
+  if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+    stepShelf(false);
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+    stepShelf(true);
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+      mappedInput.wasReleased(MappedInputManager::Button::Down)) {
+    stepStack(false);
+  }
+}
+
 void HomeActivity::loop() {
+  if (face == HomeFace::Shelf) {
+    loopShelf();
+    return;
+  }
+
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -374,12 +613,18 @@ void HomeActivity::loop() {
     return;
   }
 
-  // Back is otherwise unused on the home menu: open the most recently read
-  // book directly (recentBooks is most-recent-first and already pruned of
-  // files missing from the SD card).
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
-    onRecentBookSelected(recentBooks[0].path);
-    return;
+  // Back leaves the control menu for the shelf. Without a shelf it still opens
+  // the most recently read book (recentBooks is most-recent-first).
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (!shelfPath.empty()) {
+      face = HomeFace::Shelf;
+      requestUpdate();
+      return;
+    }
+    if (hasContinueReading && !recentBooks.empty()) {
+      onRecentBookSelected(recentBooks[0].path);
+      return;
+    }
   }
 
   if (coverGridUi) {
@@ -479,7 +724,58 @@ void HomeActivity::loop() {
   }
 }
 
+bool HomeActivity::renderShelf() {
+  const auto started = millis();
+  const ReaderUtils::ReaderRefreshScope readerRefresh;
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  renderer.setRenderMode(GfxRenderer::BW);
+  const auto labels = mappedInput.mapLabels("control", "go", "down", "up");
+  const auto nextStack = folderName(NextBookFinder::findNeighborFolder(shelfPath, false));
+  const auto drawChrome = [&] {
+    drawShelfChrome(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, nextStack);
+  };
+  if (drawGrayscaleShelf(renderer, shelfBmpPath(shelfPath), drawChrome)) {
+    LOG_DBG("HOME", "Shelf 2-bit: %lu ms", millis() - started);
+    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+    pagesUntilShelfRefresh = 1;
+    firstRenderDone = true;
+    return true;
+  }
+
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  const std::string path = shelfXtgPath(shelfPath);
+  if (path.empty()) return false;
+
+  const bool cached = drawShelfXtg(renderer, path);
+  if (!cached) {
+    const bool rebuilt = prepareShelfXtg(shelfPath) && drawShelfXtg(renderer, path);
+    if (!rebuilt && !drawShelfBmpFallback(renderer, shelfPath)) {
+      renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+      return false;
+    }
+  }
+
+  renderer.preserveImagePolarity(0, 0, renderer.getScreenWidth(), renderer.getScreenHeight());
+  const auto loaded = millis();
+  drawChrome();
+  const auto drawn = millis();
+  ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilShelfRefresh);
+  LOG_DBG("HOME", "Shelf XTG %s: image %lu ms, labels %lu ms, refresh %lu ms", cached ? "hit" : "build",
+          loaded - started, drawn - loaded, millis() - drawn);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  firstRenderDone = true;
+  return true;
+}
+
 void HomeActivity::render(RenderLock&&) {
+  if (face == HomeFace::Shelf) {
+    if (renderShelf()) return;
+    face = HomeFace::Menu;
+    const auto base = static_cast<int>(recentBooks.size());
+    selectorIndex = base + menuItemToIndex(HomeMenuItem::SETTINGS_MENU, slotItem());
+  }
+  pagesUntilShelfRefresh = 1;
+
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
@@ -578,8 +874,8 @@ void HomeActivity::render(RenderLock&&) {
       [&menuItems](int index) { return std::string(menuItems[index]); },
       [&menuIcons](int index) { return menuIcons[index]; });
 
-  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
-                                            tr(STR_DIR_DOWN));
+  const auto labels = mappedInput.mapLabels(shelfPath.empty() ? (recentBooks.empty() ? "" : tr(STR_RESUME)) : "cover",
+                                            tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);

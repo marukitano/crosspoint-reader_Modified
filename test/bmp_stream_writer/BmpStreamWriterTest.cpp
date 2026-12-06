@@ -77,6 +77,17 @@ TEST(BmpStreamWriter, AreaAveragesRowsBeforePacking) {
   EXPECT_EQ(output.bytes[70], 0x10);
 }
 
+TEST(BmpStreamWriter, PacksIndexedLevelsWithoutDither) {
+  VectorPrint output;
+  BmpStreamWriter writer;
+  ASSERT_TRUE(writer.begin(output, 4, 1, false, false, true));
+  const uint8_t row[] = {0, 1, 2, 3};
+  ASSERT_TRUE(writer.writeIndexedRow(row, 0));
+  ASSERT_EQ(output.bytes.size(), 74);
+  EXPECT_EQ(output.bytes[70], 0x1B);
+  EXPECT_EQ(output.bytes[71], 0x00);
+}
+
 TEST(BmpStreamWriter, CalculatesFitAndCropDimensions) {
   int width;
   int height;

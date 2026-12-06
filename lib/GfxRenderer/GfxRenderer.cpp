@@ -1743,42 +1743,51 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
 }
 
 void GfxRenderer::preserveImagePolarity(const int x, const int y, const int width, const int height) const {
-  if (renderMode != BW || !display.isInverted() || _stripActive || !frameBuffer || width <= 0 || height <= 0) {
-    return;
-  }
+  if (renderMode == BW && display.isInverted() && !_stripActive) invertRect(x, y, width, height);
+}
 
-  const int lx0 = std::max(x, clipLeft_);
-  const int ly0 = std::max(y, clipTop_);
-  const int lx1 = std::min(x + width, clipRight_);
-  const int ly1 = std::min(y + height, clipBottom_);
+void GfxRenderer::invertRect(const int x, const int y, const int width, const int height) const {
+  if (width <= 0 || height <= 0) return;
+  uint8_t* target = getWriteTarget();
+  if (!target) return;
+
+  const int lx0 = std::max({0, x, clipLeft_});
+  const int ly0 = std::max({0, y, clipTop_});
+  const int lx1 = std::min({getScreenWidth(), x + width, clipRight_});
+  const int ly1 = std::min({getScreenHeight(), y + height, clipBottom_});
   if (lx0 >= lx1 || ly0 >= ly1) return;
 
   int ax, ay, bx, by;
   rotateCoordinates(orientation, lx0, ly0, &ax, &ay, panelWidth, panelHeight);
   rotateCoordinates(orientation, lx1 - 1, ly1 - 1, &bx, &by, panelWidth, panelHeight);
+  const int left = std::min(ax, bx);
+  const int right = std::max(ax, bx);
+  const int originY = getWriteOriginY();
+  const int top = std::max(std::min(ay, by), originY);
+  const int bottom = std::min(std::max(ay, by), originY + getWriteRows() - 1);
 
-  int left = std::max(0, std::min(ax, bx));
-  int right = std::min(static_cast<int>(panelWidth) - 1, std::max(ax, bx));
-  int top = std::max(0, std::min(ay, by));
-  int bottom = std::min(static_cast<int>(panelHeight) - 1, std::max(ay, by));
-  if (left > right || top > bottom) return;
-
-  for (int row = top; row <= bottom; row++) {
-    uint8_t* rowData = frameBuffer + static_cast<uint32_t>(row) * panelWidthBytes;
-    int col = left;
-    while (col <= right && (col & 7) != 0) {
-      rowData[col >> 3] ^= static_cast<uint8_t>(0x80U >> (col & 7));
-      col++;
+  const auto invert = [&](uint8_t* buffer) {
+    for (int row = top; row <= bottom; row++) {
+      uint8_t* rowData = buffer + static_cast<uint32_t>(row - originY) * panelWidthBytes;
+      int col = left;
+      while (col <= right && (col & 7) != 0) {
+        rowData[col >> 3] ^= static_cast<uint8_t>(0x80U >> (col & 7));
+        col++;
+      }
+      while (col + 7 <= right) {
+        rowData[col >> 3] ^= 0xFF;
+        col += 8;
+      }
+      while (col <= right) {
+        rowData[col >> 3] ^= static_cast<uint8_t>(0x80U >> (col & 7));
+        col++;
+      }
     }
-    while (col + 7 <= right) {
-      rowData[col >> 3] ^= 0xFF;
-      col += 8;
-    }
-    while (col <= right) {
-      rowData[col >> 3] ^= static_cast<uint8_t>(0x80U >> (col & 7));
-      col++;
-    }
-  }
+  };
+  invert(target);
+#ifdef BOARD_HAS_PSRAM
+  if (_grayPairMsb) invert(_grayPairMsb);
+#endif
 }
 
 void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoints, bool state) const {

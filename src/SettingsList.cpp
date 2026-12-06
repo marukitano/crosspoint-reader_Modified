@@ -35,7 +35,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::StaticEnum(StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen, SLEEP_SCREEN_VALUES,
                                "sleepScreen", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_SLEEP_COVER_MODE, &CrossPointSettings::sleepScreenCoverMode,
-                         {StrId::STR_FIT, StrId::STR_CROP}, "sleepScreenCoverMode", StrId::STR_CAT_DISPLAY));
+                         {StrId::STR_FIT, StrId::STR_CROP, StrId::STR_STACK}, "sleepScreenCoverMode",
+                         StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(
       StrId::STR_SLEEP_COVER_ROTATION, &CrossPointSettings::sleepScreenCoverRotation,
       {StrId::STR_ROTATION_0, StrId::STR_ROTATION_90, StrId::STR_ROTATION_180, StrId::STR_ROTATION_270},

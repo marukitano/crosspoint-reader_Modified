@@ -1,6 +1,8 @@
 #include "SleepActivity.h"
 
+#include <Bitmap.h>
 #include <BitmapHelpers.h>
+#include <BmpStreamWriter.h>
 #include <BmpToBmpConverter.h>
 #include <BoardConfig.h>
 #include <Epub.h>
@@ -26,9 +28,13 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "activities/boot_sleep/StackCover.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "images/ComicStack.h"
+static_assert(kComicStackWidth == kStackImageWidth, "stack image width drifted");
+static_assert(kComicStackHeight == kStackImageHeight, "stack image height drifted");
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
 
@@ -184,37 +190,32 @@ BitmapPlacement calculateBitmapPlacement(const int bitmapWidth, const int bitmap
   return placement;
 }
 
-// Side view of a comic stack, in pixels of a 244-row sample. Even runs are the bright
-// page block, odd runs are the darker printed edge. Scaled to whatever strip is left
-// under the cover. This is the rhythm of that view, not a copy of a photograph.
-constexpr uint8_t kStackRuns[] = {17, 9, 10, 8, 37, 2, 1, 9, 13, 7, 9, 20, 6, 6, 13, 12, 25, 2, 30, 8};
-constexpr int kStackRunCount = sizeof(kStackRuns) / sizeof(kStackRuns[0]);
-constexpr int kStackSample = 244;
-static_assert(kStackRunCount == 20, "stack run table");
-static_assert(17 + 9 + 10 + 8 + 37 + 2 + 1 + 9 + 13 + 7 + 9 + 20 + 6 + 6 + 13 + 12 + 25 + 2 + 30 + 8 == kStackSample,
-              "stack sample height");
-
-uint32_t stackMix(uint32_t n) {
-  n ^= n >> 16;
-  n *= 0x7feb352du;
-  n ^= n >> 15;
-  n *= 0x846ca68bu;
-  n ^= n >> 16;
-  return n;
+// Same downscale drawBitmap applies when the crop is zero. It never scales up.
+void fittedBitmapSize(const int bitmapWidth, const int bitmapHeight, const int maxWidth, const int maxHeight,
+                      int& width, int& height) {
+  width = bitmapWidth;
+  height = bitmapHeight;
+  if (bitmapWidth <= 0 || bitmapHeight <= 0 || maxWidth <= 0 || maxHeight <= 0) return;
+  const float widthScale = static_cast<float>(maxWidth) / static_cast<float>(bitmapWidth);
+  const float heightScale = static_cast<float>(maxHeight) / static_cast<float>(bitmapHeight);
+  const float fitScale = std::min(widthScale, heightScale);
+  if (fitScale >= 1.0f) return;
+  width = static_cast<int>(std::floor(static_cast<float>(bitmapWidth - 1) * fitScale)) + 1;
+  height = static_cast<int>(std::floor(static_cast<float>(bitmapHeight - 1) * fitScale)) + 1;
 }
 
-// The side of a comic stack under a top-aligned cover.
+// Draw-time strip for a cover that was not baked, such as a missing transparent overlay.
+// X and Y scale independently so the picture meets every edge of that rectangle.
 void drawComicStackEdge(GfxRenderer& renderer, const int x, const int y, const int width, const int height,
                         const bool grayscale) {
-  if (width <= 0 || height < 2) return;
+  if (width <= 0 || height <= 0 || kComicStackWidth <= 0 || kComicStackHeight <= 0) return;
   const auto mode = renderer.getRenderMode();
   const bool absolute = renderer.grayPlanesAreAbsolute();
 
   const auto paintRow = [&](const int rowX, const int rowY, const int rowWidth, const uint8_t level) {
     if (rowWidth <= 0) return;
     if (!grayscale || mode == GfxRenderer::BW) {
-      // Grayscale base: every non-white level is black, and white has to clear a row that
-      // was already painted. A 1-bit screen keeps only the dark edges.
+      // Grayscale base: only white stays white. A 1-bit screen keeps the dark edges.
       const bool black = grayscale ? level < 3 : level <= 1;
       renderer.fillRect(rowX, rowY, rowWidth, 1, black);
       return;
@@ -223,40 +224,28 @@ void drawComicStackEdge(GfxRenderer& renderer, const int x, const int y, const i
     if (pixel.write) renderer.fillRect(rowX, rowY, rowWidth, 1, pixel.black);
   };
 
-  for (int i = 0; i < height; ++i) {
-    const int src = height >= kStackSample ? (i % kStackSample) : (i * kStackSample / height);
+  for (int row = 0; row < height; ++row) {
+    const int sy = row * kComicStackHeight / height;
+    int runLevel = -1;
     int runStart = 0;
-    int runIndex = 0;
-    for (int run = 0; run < kStackRunCount; ++run) {
-      if (src < runStart + kStackRuns[run]) {
-        runIndex = run;
-        break;
+    for (int col = 0; col <= width; ++col) {
+      int level = 0;
+      if (col < width) level = comicStackLevel(col * kComicStackWidth / width, sy);
+      if (col == width || level != runLevel) {
+        if (runLevel >= 0) paintRow(x + runStart, y + row, col - runStart, static_cast<uint8_t>(runLevel));
+        runLevel = level;
+        runStart = col;
       }
-      runStart += kStackRuns[run];
-    }
-    const bool paper = (runIndex % 2) == 0;
-    const int at = src - runStart;
-    const uint8_t level = paper ? ((at % 3) == 2 ? 2 : 3) : ((at % 2) == 0 ? 0 : 1);
-
-    const uint32_t salt = stackMix(static_cast<uint32_t>(y + i) * 2u + 1u);
-    int left = static_cast<int>(salt % 5u);
-    int right = static_cast<int>((salt >> 8) % 5u);
-    if (left + right >= width) {
-      left = 0;
-      right = 0;
-    }
-    const int rowWidth = width - left - right;
-    const int rowY = y + i;
-    paintRow(x + left, rowY, rowWidth, level);
-
-    // Short marks, like print and scuffs on the page edge. Not a full stripe.
-    if (rowWidth > 24 && ((paper && (salt % 7u) == 0) || (!paper && (salt % 5u) == 0))) {
-      const int seg = 6 + static_cast<int>((salt >> 4) % 22u);
-      const int room = rowWidth - seg;
-      const int sx = room > 0 ? static_cast<int>((salt >> 12) % static_cast<uint32_t>(room)) : 0;
-      paintRow(x + left + sx, rowY, seg, paper ? 0 : 3);
     }
   }
+}
+
+// Portrait logical size swaps the panel axes. Landscape keeps them, matching the converters.
+void sleepCoverTargetSize(const bool landscape, int& width, int& height) {
+  const int panelW = display.getDisplayWidth();
+  const int panelH = display.getDisplayHeight();
+  width = landscape ? panelW : panelH;
+  height = landscape ? panelH : panelW;
 }
 
 bool parseOverlayBmpHeader(HalFile& file, OverlayBmpInfo& info, const bool logErrors) {
@@ -791,6 +780,100 @@ class SleepCoverOrientation {
 
 }  // namespace
 
+uint8_t comicStackLevel(const int sx, const int sy) {
+  const int x = sx < 0 ? 0 : (sx >= kComicStackWidth ? kComicStackWidth - 1 : sx);
+  const int y = sy < 0 ? 0 : (sy >= kComicStackHeight ? kComicStackHeight - 1 : sy);
+  const int index = y * kComicStackWidth + x;
+  return (kComicStack[index >> 2] >> (6 - ((index & 3) * 2))) & 0x3;
+}
+
+// Screen-sized 2-bit BMP. Portrait covers keep the strip on the bottom. A landscape
+// X4 cover puts it on the right, which is the bottom of the upright page at 90°.
+// Cover indices are copied, not dithered again. Fails closed so sleep can use the fitted cover.
+bool composeStackCover(HalFile& coverFile, Print& out, const int screenW, const int screenH, const int strip,
+                       const bool stripOnRight, const bool topAlign) {
+  if (screenW <= 0 || screenH <= 0 || strip <= 0) return false;
+  if (stripOnRight ? strip >= screenW : strip >= screenH) return false;
+
+  Bitmap cover(coverFile);
+  if (cover.parseHeaders() != BmpReaderError::Ok) return false;
+  const int srcW = cover.getWidth();
+  const int srcH = cover.getHeight();
+  const int coverW = stripOnRight ? screenW - strip : screenW;
+  const int coverH = stripOnRight ? screenH : screenH - strip;
+  if (srcW <= 0 || srcH <= 0 || coverW <= 0 || coverH <= 0 || cover.getRowBytes() <= 0) return false;
+
+  const auto rowBytes = static_cast<size_t>(cover.getRowBytes());
+  auto rowBuffer = makeUniqueNoThrow<uint8_t[]>(rowBytes);
+  auto gray = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(srcW));
+  auto indices = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(screenW));
+  if (!rowBuffer || !gray || !indices) {
+    LOG_ERR("SLP", "OOM: stack cover rows");
+    return false;
+  }
+
+  BmpStreamWriter writer;
+  if (!writer.begin(out, screenW, screenH, false, false, true)) return false;
+
+  const auto sampleCover = [&](const int dx, const int dy, int& sx, int& sy) {
+    if (topAlign && !stripOnRight) {
+      coverSourcePixelTop(dx, dy, coverW, coverH, srcW, srcH, sx, sy);
+    } else {
+      coverSourcePixel(dx, dy, coverW, coverH, srcW, srcH, sx, sy);
+    }
+  };
+
+  // The horizontal mapping is identical for every row. Keep only one column map.
+  const auto sourceColumns = makeUniqueNoThrow<uint16_t[]>(static_cast<size_t>(coverW));
+  if (sourceColumns) {
+    for (int x = 0; x < coverW; ++x) {
+      int srcX, srcY;
+      sampleCover(x, 0, srcX, srcY);
+      sourceColumns[x] = static_cast<uint16_t>(srcX);
+    }
+  }
+
+  int loadedY = -1;
+  for (int y = 0; y < screenH; ++y) {
+    const bool coverRow = stripOnRight || y < coverH;
+    if (coverRow) {
+      int srcX = 0;
+      int srcY = 0;
+      sampleCover(0, y, srcX, srcY);
+      if (srcY != loadedY) {
+        if (cover.readRowGray(srcY, gray.get(), rowBuffer.get()) != BmpReaderError::Ok) {
+          LOG_ERR("SLP", "Stack cover row %d unreadable", srcY);
+          return false;
+        }
+        loadedY = srcY;
+      }
+      for (int x = 0; x < coverW; ++x) {
+        if (sourceColumns) {
+          srcX = sourceColumns[x];
+        } else {
+          sampleCover(x, y, srcX, srcY);
+        }
+        indices[x] = static_cast<uint8_t>(gray[srcX] >> 6);
+      }
+    }
+    if (stripOnRight) {
+      for (int x = coverW; x < screenW; ++x) {
+        int srcX = 0;
+        int srcY = 0;
+        rightStripStackPixel(x, y, coverW, screenH, strip, kComicStackWidth, kComicStackHeight, srcX, srcY);
+        indices[x] = comicStackLevel(srcX, srcY);
+      }
+    } else if (y >= coverH) {
+      const int stackY = (y - coverH) * kComicStackHeight / strip;
+      for (int x = 0; x < screenW; ++x) {
+        indices[x] = comicStackLevel(x * kComicStackWidth / screenW, stackY);
+      }
+    }
+    if (!writer.writeIndexedRow(indices.get(), y)) return false;
+  }
+  return true;
+}
+
 void SleepActivity::onEnter() {
   Activity::onEnter();
 
@@ -962,21 +1045,23 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   int y = placement.y;
   const float cropX = placement.cropX;
   const float cropY = placement.cropY;
-  // Fit covers are smaller than the panel. Sit the cover on the top edge and use the
-  // strip below it as the page block of a comic stack. Crop already fills the panel.
   int stackX = 0;
   int stackY = 0;
   int stackW = 0;
   int stackH = 0;
-  const bool drawStack = pageStack && !preserveBackground && cropX == 0.0f && cropY == 0.0f &&
-                         bitmap.getWidth() <= pageWidth && bitmap.getHeight() + 2 <= pageHeight;
+  int fittedWidth = 0;
+  int fittedHeight = 0;
+  fittedBitmapSize(bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight, fittedWidth, fittedHeight);
+  // Draw-time Stapel, only when the cover file is not already a full-screen stack.
+  const bool drawStack = pageStack && !preserveBackground && cropX == 0.0f && cropY == 0.0f && fittedHeight > 0 &&
+                         fittedHeight < pageHeight && fittedWidth > 0 && fittedWidth <= pageWidth;
   if (drawStack) {
-    x = (pageWidth - bitmap.getWidth()) / 2;
+    x = (pageWidth - fittedWidth) / 2;
     y = 0;
-    stackX = x;
-    stackY = bitmap.getHeight();
-    stackW = bitmap.getWidth();
-    stackH = pageHeight - bitmap.getHeight();
+    stackX = 0;
+    stackY = fittedHeight;
+    stackW = pageWidth;
+    stackH = pageHeight - fittedHeight;
   }
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
@@ -1158,16 +1243,132 @@ void SleepActivity::renderTransparentCustomSleepScreen() const {
 
   LOG_ERR("SLP", "No valid transparent sleep overlay found");
   if (overlayCover) {
-    // No overlay file. Show the plain cover the same way Cover mode does, including the page stack.
+    // No overlay file. A reflowable Stapel cover was baked before this attempt.
     const Bitmap& cover = *overlayCover;
     overlayCover = nullptr;
-    const bool pageStack = SETTINGS.sleepScreenCoverMode != CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+    if (!bakedStackPath.empty() && drawBakedStackCover(bakedStackPath, bakedStackRotation)) return;
+    const bool pageStack = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::STACK;
     if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover, false, pageStack);
   }
   renderDefaultSleepScreen();
 }
 
+bool SleepActivity::prepareBakedStackCover(const Epub& epub, const int coverRotation, const bool originalThresholds,
+                                           std::string& path) const {
+  const bool landscape =
+      coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
+  int screenW = 0;
+  int screenH = 0;
+  sleepCoverTargetSize(landscape, screenW, screenH);
+  const int stripH = stackStripHeight(screenH, kComicStackHeight);
+  if (screenW <= 0 || screenH <= 0 || stripH <= 0) return false;
+
+  path = epub.getCoverBmpPath(false, originalThresholds, landscape, true);
+  const std::string tempCover = epub.getCachePath() + "/.cover_stack_src.bmp";
+
+  const auto publish = [&]() -> bool {
+    LOG_INF("SLP", "Baking stack cover %dx%d, strip %d", screenW, screenH, stripH);
+    Storage.remove(tempCover.c_str());
+    // Full screen first. A landscape source is an X4 cover; its strip goes on the right.
+    if (!epub.generateCoverBmpSized(tempCover, screenW, screenH, true, originalThresholds)) {
+      Storage.remove(tempCover.c_str());
+      LOG_ERR("SLP", "Stack cover source failed");
+      return false;
+    }
+
+    HalFile src;
+    if (!Storage.openFileForRead("SLP", tempCover, src)) {
+      Storage.remove(tempCover.c_str());
+      return false;
+    }
+    bool stripOnRight = false;
+    {
+      Bitmap probe(src);
+      if (probe.parseHeaders() != BmpReaderError::Ok) {
+        src.close();
+        Storage.remove(tempCover.c_str());
+        return false;
+      }
+      stripOnRight = stackStripOnRight(landscape, probe.getWidth(), probe.getHeight());
+    }
+    const std::string tmpOut = path + ".tmp";
+    Storage.remove(tmpOut.c_str());
+    HalFile dst;
+    if (!Storage.openFileForWrite("SLP", tmpOut, dst)) {
+      src.close();
+      Storage.remove(tempCover.c_str());
+      return false;
+    }
+
+    const bool composed = composeStackCover(src, dst, screenW, screenH, stripH, stripOnRight);
+    const bool srcClosed = src.close();
+    const bool dstClosed = dst.close();
+    Storage.remove(tempCover.c_str());
+    if (!composed || !srcClosed || !dstClosed || !Storage.rename(tmpOut.c_str(), path.c_str())) {
+      Storage.remove(tmpOut.c_str());
+      Storage.remove(path.c_str());
+      LOG_ERR("SLP", "Stack cover compose failed");
+      return false;
+    }
+    return true;
+  };
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (!Storage.exists(path.c_str()) && !publish()) return false;
+
+    HalFile file;
+    if (!Storage.openFileForRead("SLP", path, file)) {
+      Storage.remove(path.c_str());
+      continue;
+    }
+    Bitmap bitmap(file);
+    const bool valid =
+        bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() == screenW && bitmap.getHeight() == screenH;
+    file.close();
+    if (valid) return true;
+    Storage.remove(path.c_str());
+  }
+  return false;
+}
+
+bool SleepActivity::drawBakedStackCover(const std::string& path, const int coverRotation) const {
+  const bool landscape =
+      coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
+  int screenW = 0;
+  int screenH = 0;
+  sleepCoverTargetSize(landscape, screenW, screenH);
+
+  HalFile file;
+  if (!Storage.openFileForRead("SLP", path, file)) return false;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getWidth() != screenW || bitmap.getHeight() != screenH) {
+    return false;
+  }
+
+  const auto draw = [&]() -> bool {
+    if (bitmap.getWidth() != renderer.getScreenWidth() || bitmap.getHeight() != renderer.getScreenHeight()) {
+      LOG_ERR("SLP", "Baked stack %dx%d does not match the screen", bitmap.getWidth(), bitmap.getHeight());
+      return false;
+    }
+    renderBitmapSleepScreen(bitmap, false, false);
+    return true;
+  };
+
+  LOG_DBG("SLP", "Rendering baked stack cover: %s", path.c_str());
+  if (coverRotation == CrossPointSettings::ROTATE_0) return draw();
+  const SleepCoverOrientation orientation(renderer, static_cast<uint8_t>(coverRotation));
+  return draw();
+}
+
+bool SleepActivity::renderBakedStackCover(const Epub& epub, const int coverRotation,
+                                          const bool originalThresholds) const {
+  std::string path;
+  if (!prepareBakedStackCover(epub, coverRotation, originalThresholds, path)) return false;
+  return drawBakedStackCover(path, coverRotation);
+}
+
 void SleepActivity::renderCoverSleepScreen() const {
+  bakedStackPath.clear();
   void (SleepActivity::*renderNoCoverSleepScreen)() const;
   bool withOverlay = false;
   switch (SETTINGS.sleepScreen) {
@@ -1223,6 +1424,15 @@ void SleepActivity::renderCoverSleepScreen() const {
     }
     const bool landscape =
         coverRotation == CrossPointSettings::ROTATE_90 || coverRotation == CrossPointSettings::ROTATE_270;
+    if (SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::STACK) {
+      if (!withOverlay && renderBakedStackCover(lastEpub, coverRotation, originalThresholds)) return;
+      // Keep the baked file for the case where Cover + Transparent has no overlay.
+      if (withOverlay && !prepareBakedStackCover(lastEpub, coverRotation, originalThresholds, bakedStackPath)) {
+        bakedStackPath.clear();
+      } else if (withOverlay) {
+        bakedStackRotation = coverRotation;
+      }
+    }
     if (!lastEpub.generateCoverBmp(cropped, originalThresholds, landscape)) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return (this->*renderNoCoverSleepScreen)();
@@ -1239,8 +1449,9 @@ void SleepActivity::renderCoverSleepScreen() const {
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
       if (withOverlay) overlayCover = &bitmap;
-      // Zuschnitt fills the panel. Anpassen leaves a strip; book covers use it as a page stack.
-      const bool pageStack = !cropped && !withOverlay;
+      // Fitted covers only. A baked Stapel image already returned above.
+      const bool pageStack =
+          !withOverlay && SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::STACK;
       if (coverRotation == CrossPointSettings::ROTATE_0) {
         renderBitmapSleepScreen(bitmap, false, pageStack);
       } else {

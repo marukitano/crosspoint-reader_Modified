@@ -137,6 +137,11 @@ void SettingsActivity::rebuildSettings() {
 
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
+  // The shelf's control key opens this menu. These rows are the home entries
+  // that otherwise have no settings path: file browser, library, transfer.
+  addAction(SettingsSection::Library, StrId::STR_BROWSE_FILES, SettingAction::BrowseFiles);
+  addAction(SettingsSection::Library, StrId::STR_LIBRARY, SettingAction::OpenLibrary);
+  addAction(SettingsSection::Network, StrId::STR_FILE_TRANSFER, SettingAction::FileTransfer);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
@@ -564,6 +569,15 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: AboutActivity");
         }
         break;
+      case SettingAction::BrowseFiles:
+        activityManager.goToFileBrowser();
+        return;
+      case SettingAction::OpenLibrary:
+        activityManager.goToLibrary();
+        return;
+      case SettingAction::FileTransfer:
+        activityManager.goToFileTransfer();
+        return;
       case SettingAction::None:
         // Do nothing
         break;

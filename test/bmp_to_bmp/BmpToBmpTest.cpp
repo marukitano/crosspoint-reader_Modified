@@ -210,6 +210,39 @@ TEST_F(BmpToBmpTest, BitmapDetectsNativeAndNonNativePalettes) {
   EXPECT_FALSE(parse(bmp24));
 }
 
+TEST_F(BmpToBmpTest, PackedTwoBitRowsPreservePaletteAndMaskUnusedBits) {
+  for (const bool reversePalette : {false, true}) {
+    const std::vector<uint8_t> palette =
+        reversePalette ? std::vector<uint8_t>{255, 170, 85, 0} : std::vector<uint8_t>{0, 85, 170, 255};
+    auto bmp = fourBitBandedBmp(5, 1, palette, 4);
+    // Five pixels fit in the same four-byte BMP stride at either bit depth.
+    bmp[28] = 2;
+    const auto offset = le32(bmp, 10);
+    bmp[offset] = 0x1B;      // 0, 1, 2, 3
+    bmp[offset + 1] = 0xBF;  // 2 followed by nonzero padding bits
+    {
+      std::ofstream out(path, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(bmp.data()), bmp.size());
+    }
+
+    ASSERT_TRUE(file.open(path.c_str(), "rb"));
+    Bitmap bitmap(file);
+    ASSERT_EQ(bitmap.parseHeaders(), BmpReaderError::Ok);
+    EXPECT_EQ(bitmap.hasPackedGrayRows(), !reversePalette);
+    EXPECT_EQ(bitmap.getDataOffset(), offset);
+    EXPECT_EQ(bitmap.getRowBytes(), 4);
+    uint8_t scratch[4] = {};
+    uint8_t levels[2] = {};
+    for (int pass = 0; pass < 2; ++pass) {
+      ASSERT_EQ(bitmap.readNextRow(levels, scratch), BmpReaderError::Ok);
+      EXPECT_EQ(levels[0], reversePalette ? 0xE4 : 0x1B);
+      EXPECT_EQ(levels[1], reversePalette ? 0x40 : 0x80);
+      ASSERT_EQ(bitmap.rewindToData(), BmpReaderError::Ok);
+    }
+    file.close();
+  }
+}
+
 TEST_F(BmpToBmpTest, NonNativeFourBitStillDithersWithLegacyThresholds) {
   std::vector<uint8_t> shades16(16);
   for (int i = 0; i < 16; ++i) shades16[i] = static_cast<uint8_t>(i * 17);

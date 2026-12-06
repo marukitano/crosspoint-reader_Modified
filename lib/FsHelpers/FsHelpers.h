@@ -68,6 +68,11 @@ bool hasMarkdownExtension(std::string_view fileName);
 
 bool hasReflowableBookExtension(std::string_view fileName);
 
+// Shelf books: reflowable text plus XTC manga (.xtc and .xtch).
+inline bool hasShelfBookExtension(const std::string_view fileName) {
+  return hasReflowableBookExtension(fileName) || hasXtcExtension(fileName);
+}
+
 // Check for .css extension (case-insensitive)
 bool hasCssExtension(std::string_view fileName);
 std::string extractFolderPath(const std::string& filePath);

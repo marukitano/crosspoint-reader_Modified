@@ -41,7 +41,7 @@ std::string Txt::findCompanionCoverImage(const std::string& filepath) {
 }
 
 bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string& destBmpPath, int thumbHeight,
-                                 bool cropped, bool originalThresholds) {
+                                 bool cropped, bool originalThresholds, int targetWidth, int targetHeight) {
   if (!Storage.exists(imagePath.c_str())) return false;
 
   const bool isBmp = FsHelpers::hasBmpExtension(imagePath);
@@ -78,9 +78,11 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
     }
   } else {
     if (isJpg) {
-      success = JpegToBmpConverter::jpegFileToBmpStream(src, dst, cropped, originalThresholds);
+      success = JpegToBmpConverter::jpegFileToBmpStream(src, dst, cropped, originalThresholds, false, targetWidth,
+                                                        targetHeight);
     } else if (isPng) {
-      success = PngToBmpConverter::pngFileToBmpStream(src, dst, cropped, originalThresholds);
+      success = PngToBmpConverter::pngFileToBmpStream(src, dst, cropped, originalThresholds, false, targetWidth,
+                                                      targetHeight);
     }
   }
 

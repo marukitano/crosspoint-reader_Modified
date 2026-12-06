@@ -33,7 +33,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     COVER_TRANSPARENT = 8,
     SLEEP_SCREEN_MODE_COUNT
   };
-  enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
+  enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, STACK = 2, SLEEP_SCREEN_COVER_MODE_COUNT };
   // Quarter turns clockwise from the portrait sleep image. 90° and 270° are the
   // two landscape panel orientations; 180° is portrait upside down.
   enum SLEEP_SCREEN_COVER_ROTATION {

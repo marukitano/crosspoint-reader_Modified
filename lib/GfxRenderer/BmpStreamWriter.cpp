@@ -77,8 +77,8 @@ BmpStreamWriter::BmpStreamWriter() = default;
 BmpStreamWriter::~BmpStreamWriter() = default;
 
 bool BmpStreamWriter::begin(Print& output, const int width, const int height, const bool oneBit,
-                            const bool originalThresholds) {
-  if (width <= 0 || height <= 0) return false;
+                            const bool originalThresholds, const bool indexed) {
+  if (width <= 0 || height <= 0 || (indexed && oneBit)) return false;
 
   this->output = &output;
   this->width = width;
@@ -92,13 +92,14 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
     return false;
   }
 
-  if (oneBit) {
+  // Indexed rows are already 2-bit levels, so the dither error rows are unused.
+  if (!indexed && oneBit) {
     atkinson1BitDitherer = makeUniqueNoThrow<Atkinson1BitDitherer>(width);
     if (!atkinson1BitDitherer || !atkinson1BitDitherer->isValid()) {
       LOG_ERR("BMP", "OOM: 1-bit ditherer");
       return false;
     }
-  } else {
+  } else if (!indexed) {
     atkinsonDitherer = makeUniqueNoThrow<AtkinsonDitherer>(width, originalThresholds);
     if (!atkinsonDitherer || !atkinsonDitherer->isValid()) {
       LOG_ERR("BMP", "OOM: 2-bit ditherer");
@@ -113,23 +114,7 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
   return true;
 }
 
-bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
-  if (!output || !grayRow || y < 0 || y >= height) return false;
-  memset(packedRow.get(), 0, bytesPerRow);
-
-  if (oneBit) {
-    for (int x = 0; x < width; x++) {
-      packedRow[x / 8] |= atkinson1BitDitherer->processPixel(grayRow[x], x) << (7 - x % 8);
-    }
-    atkinson1BitDitherer->nextRow();
-  } else {
-    for (int x = 0; x < width; x++) {
-      const uint8_t gray = adjustPixel(grayRow[x]);
-      packedRow[(x * 2) / 8] |= atkinsonDitherer->processPixel(gray, x) << (6 - (x * 2) % 8);
-    }
-    atkinsonDitherer->nextRow();
-  }
-
+bool BmpStreamWriter::writePackedRow(const int y) {
   if (output->write(packedRow.get(), bytesPerRow) != static_cast<size_t>(bytesPerRow)) {
     LOG_ERR("BMP", "Failed to write row %d", y);
     return false;
@@ -139,6 +124,38 @@ bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
     vTaskDelay(1);
   }
   return true;
+}
+
+bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
+  if (!output || !grayRow || y < 0 || y >= height) return false;
+  memset(packedRow.get(), 0, bytesPerRow);
+
+  if (oneBit) {
+    if (!atkinson1BitDitherer) return false;
+    for (int x = 0; x < width; x++) {
+      packedRow[x / 8] |= atkinson1BitDitherer->processPixel(grayRow[x], x) << (7 - x % 8);
+    }
+    atkinson1BitDitherer->nextRow();
+  } else {
+    if (!atkinsonDitherer) return false;
+    for (int x = 0; x < width; x++) {
+      const uint8_t gray = adjustPixel(grayRow[x]);
+      packedRow[(x * 2) / 8] |= atkinsonDitherer->processPixel(gray, x) << (6 - (x * 2) % 8);
+    }
+    atkinsonDitherer->nextRow();
+  }
+
+  return writePackedRow(y);
+}
+
+bool BmpStreamWriter::writeIndexedRow(const uint8_t* indices, const int y) {
+  if (!output || !indices || oneBit || y < 0 || y >= height) return false;
+  memset(packedRow.get(), 0, bytesPerRow);
+  for (int x = 0; x < width; x++) {
+    const uint8_t level = indices[x] & 0x3;
+    packedRow[(x * 2) / 8] |= level << (6 - (x * 2) % 8);
+  }
+  return writePackedRow(y);
 }
 
 uint8_t* BmpStreamWriter::getScratchRow() {

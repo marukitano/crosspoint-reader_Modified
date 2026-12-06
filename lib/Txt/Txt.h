@@ -16,7 +16,8 @@ class Txt {
   static bool streamTxtToHtml(const std::string& filepath, Print& out);
   static std::string findCompanionCoverImage(const std::string& filepath);
   static bool convertCoverImageToBmp(const std::string& imagePath, const std::string& destBmpPath, int thumbHeight = 0,
-                                     bool cropped = false, bool originalThresholds = false);
+                                     bool cropped = false, bool originalThresholds = false, int targetWidth = 0,
+                                     int targetHeight = 0);
   static bool buildTxtCache(const std::string& filepath, const std::string& cachePath,
                             std::unique_ptr<BookMetadataCache>& bookMetadataCache);
 };

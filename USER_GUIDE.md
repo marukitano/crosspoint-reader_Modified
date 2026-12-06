@@ -101,7 +101,7 @@ To reboot the device (for example after a firmware update or if it's frozen), pr
 Upon turning the device on for the first time, you will be placed on the **[Home](#31-home-screen)** screen.
 
 > [!NOTE]
-> On subsequent restarts, the firmware will automatically reopen the last book you were reading.
+> On the X4, see [Home Screen](#31-home-screen) for what appears on startup and standby wake. With other startup modes, the firmware can reopen the last book you were reading.
 
 ---
 
@@ -110,6 +110,8 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 ### 3.1 Home Screen
 
 The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, or **[Settings](#36-settings)**.
+
+On the X4, a cold start shows the cover of the first book in the first stack in natural sort order. Waking from standby reopens an active book at its saved position. If Home was visible, the reader returns to the Home menu or to the shelf cover you were viewing. If that book is gone, the shelf falls back to the first stack. If there are no stacks, Home shows the menu. This applies to Home themes other than Cover Grid. The cover is flush with the top of the page. An XTC cover is that book's first page. XTC standby covers stay unchanged. The reader starts in a folder that sits directly on the card root. A file on the card root is not a stack, and a book inside a subfolder does not make that subfolder the stack. The four front buttons are labeled, from left to right, **control**, **go**, **down**, and **up**. They use the same edge design as the side rocker: the corners away from the screen edge are rounded, and the edge against the bezel is square. **go** opens the book. **up** moves to the previous book in the same folder (lower numbers). **down** moves to the next book (higher numbers). Moving past either end wraps to the opposite end of the same folder. Either side button opens the next folder, and after the last folder the next press returns to the first. The right rocker is one label, as long as the rocker, showing that next folder's name. The letters read upward, with their baseline toward the outer edge. A folder is one stack. Folders with no EPUB, TXT, Markdown, or XTC file directly inside are skipped. **control** opens Settings. Returning from Settings shows the cover again. Browse Files and the library browser are under **Settings → Library**. File Transfer is under **Settings → Network**, with the OPDS servers. Opening an EPUB skips a leading page that is only the cover image. That image stays on this screen and in the standby picture. The shelf uses prepared four-level grayscale BMP covers when available and can also use monochrome XTG covers like fast-mode XTC pages. To prepare monochrome XTG covers before first use, run `python scripts/prewarm_x4_shelf.py /path/to/mounted-sd` from this repository with Pillow installed. If a cover is missing from the cache, the reader keeps the current image visible while preparing it.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
 
@@ -227,8 +229,9 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Cover + Transparent" - The transparent overlay image drawn over the cover of the last opened book, falls back to "Transparent" behavior if there is no book cover
 - **Sleep Screen Cover Mode**: How to display the book cover or custom sleep image:
   
-  - "Fit" (default) - Scale the image to fit. Custom images stay centered, with white borders where needed. A book cover sits flush with the top; the space below is the page edge of a stack. A transparent overlay keeps that cover centered underneath it
+  - "Fit" (default) - Scale the image to fit centered on the screen, padding with white borders as necessary
   - "Crop" - Scale the image and crop as necessary to try to fill the screen
+  - "Stack" - For an EPUB, TXT, or Markdown cover, save a screen-sized image: the cover is cropped flush above a comic-stack strip, and one booklet edge is at most 8 pixels. The stack is already in the file, under the cover. XTC covers are unchanged. Custom images, and a cover drawn under a transparent overlay, stay centered. If no overlay file exists, that same screen-sized image is used
 
 - **Sleep Screen Cover Filter**: What filter will be applied to the book cover when "Cover" sleep screen is selected:
   
@@ -325,7 +328,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Remap Front Buttons**: A menu for customising the function of each bottom edge button.
 
-- **Layout (reader only)**: Swap the order of the up and down side buttons from "Prev/Next" (default) to "Next/Prev". You can also disable them entirely. This change is only in effect when reading.
+- **Layout (reader only)**: Swap the order of the up and down side buttons from "Prev/Next" (default) to "Next/Prev". You can also disable them entirely. This change is only in effect when reading. On X4 in landscape EPUBs, the rocker uses the bookmark shortcuts regardless of the side button layout or orientation setting.
 
 - **Orient Front Buttons**: Make front-button directions follow the reading orientation. Available on devices without touch.
 - **Orient Side Buttons**: Available on all supported devices with side page buttons, including touch and button-only devices. Reverse the reader's selected **Layout (reader only)** in both landscape modes when enabled. Normal portrait always keeps the selected layout, and upside-down portrait always reverses it, whether this option is on or off. Layouts that give both buttons the same action, or disable them, are unchanged. This option is off by default, including when upgrading from a version without it. Existing saved choices are preserved.
@@ -602,7 +605,7 @@ The **Sleep Screen** setting controls what is displayed when the device goes to 
 
 When using **Custom**, **Cover**, **Cover + Custom** or **Cover + Transparent**, two additional settings apply:
 
-- **Sleep Screen Cover Mode**: **Fit** (scale to fit; a book cover sits on a page-edge stack, custom images and a cover under a transparent overlay stay centered with white borders) or **Crop** (scale and crop to fill the screen).
+- **Sleep Screen Cover Mode**: **Fit** (scale to fit, white borders), **Crop** (scale and crop to fill the screen), or **Stack**. **Stack** saves an EPUB, TXT, or Markdown cover at screen resolution, cropped flush above a comic-stack strip whose booklet edges are at most 8 pixels. XTC covers are unchanged; a cover that already fills the panel has no strip. Custom images in **Stack** stay centered, as in **Fit**. A transparent overlay keeps the cover centered; if no overlay file exists, the screen-sized stack image is used. The first sleep after choosing **Stack** rebuilds that image and can take longer. 0° and 180° share one file, and 90° and 270° share another, so turning within a pair does not rebuild it. Rotation applies only to EPUBs.
 - **Sleep Screen Cover Filter**: **None** (grayscale), **Contrast** (black & white), or **Inverted** (inverted black & white).
 
 #### Custom images
@@ -612,7 +615,7 @@ To use custom sleep images, set the sleep screen mode to **Custom** or **Cover +
 - **Multiple Images (recommended):** Create a `.sleep` directory in the root of the SD card and place any number of `.bmp` images inside. One will be randomly selected each time the device sleeps. (A directory named `sleep` is also accepted as a fallback.)
 - **Single Image:** Place a file named `sleep.bmp` in the root directory. This takes priority over the `.sleep`/`sleep` directories.
 
-Like book covers, custom images are scaled to the screen using **Sleep Screen Cover Mode**. The first sleep with a new image takes longer while it is converted.
+**Fit** and **Crop** scale custom images the same way as book covers. **Stack** does not: a custom image stays centered, as in **Fit**. The first sleep with a new image takes longer while it is converted.
 
 #### Transparent overlay images
 
@@ -662,6 +665,8 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 Once you have opened a book, the button layout changes to facilitate reading.
 
+Opening an EPUB skips a first page that contains only the cover image, because that image is already the home screen. Paging backward while reading can still reach it. Opening the book from Home skips the cover again. Waking from standby while reading resumes on the saved page, including the cover.
+
 ### Page Turning
 
 | Action            | Buttons                              |
@@ -705,6 +710,8 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 * **Return to Home:** Press the **Back** button to close the book and return to the **[Home](#31-home-screen)** screen.
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.
 * **Reader Menu:** Press **Confirm** to open the **[Reader Menu](#5-reader-menu)**, which includes chapter navigation, reading options, and more.
+* **X4 landscape EPUB:** Press the side rocker down to add or remove a bookmark on the current page. Press it up to list the bookmarks for this book. Bookmarked pages show a patterned ribbon near the right edge. Use the front buttons to turn pages.
+
 * **Long-press Confirm (configurable):** Holding **Confirm** runs the function chosen by the **Menu long press** setting in **[Controls Settings](#363-controls)** — including bookmarks, KOReader Sync, dictionary lookup, or clipping selection. A short press always opens the Reader Menu.
 
 ### Supported Languages
@@ -755,6 +762,8 @@ Accessible by selecting **Chapters** from the Reader Menu.
 ---
 
 ### 5.2 Bookmarks
+
+Closing an EPUB or putting the reader to sleep bookmarks the last displayed page. CrossPoint keeps an existing bookmark for that page. If you remove it before closing or sleeping, CrossPoint adds it again.
 
 Bookmarks can be created to quickly save and restore your place in a book.
 

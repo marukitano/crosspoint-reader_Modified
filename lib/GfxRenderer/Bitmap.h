@@ -80,6 +80,8 @@ class Bitmap {
   int getRowBytes() const { return rowBytes; }
   bool is1Bit() const { return bpp == 1; }
   uint16_t getBpp() const { return bpp; }
+  bool hasPackedGrayRows() const;
+  uint32_t getDataOffset() const { return bfOffBits; }
   bool hasNativePalette() const { return nativePalette; }
 
  private:

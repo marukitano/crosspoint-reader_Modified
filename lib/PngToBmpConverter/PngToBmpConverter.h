@@ -10,6 +10,6 @@ class PngToBmpConverter {
 
  public:
   static bool pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool crop = true, bool originalThresholds = false,
-                                 bool landscape = false);
+                                 bool landscape = false, int targetWidth = 0, int targetHeight = 0);
   static bool pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight);
 };

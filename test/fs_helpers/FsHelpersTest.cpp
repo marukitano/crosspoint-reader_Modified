@@ -18,6 +18,15 @@ TEST(ReflowableBookExtension, IncludesTextFormatsAndExcludesImageBooks) {
   }
 }
 
+TEST(ShelfBookExtension, IncludesMangaAndText) {
+  for (const auto path : {"book.epub"sv, "book.txt"sv, "book.md"sv, "book.xtc"sv, "book.XTCH"sv}) {
+    EXPECT_TRUE(FsHelpers::hasShelfBookExtension(path));
+  }
+  for (const auto path : {"book.cbz"sv, "book.bmp"sv, ""sv}) {
+    EXPECT_FALSE(FsHelpers::hasShelfBookExtension(path));
+  }
+}
+
 TEST(IsSafePathComponent, AcceptsNamesWithRepeatedDots) {
   EXPECT_TRUE(FsHelpers::isSafePathComponent("volume..2.epub"sv));
   EXPECT_TRUE(FsHelpers::isSafePathComponent("notes...txt"sv));

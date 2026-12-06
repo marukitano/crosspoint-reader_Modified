@@ -50,6 +50,8 @@ class Epub {
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false);
   bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
+  bool writeCoverBmp(const std::string& coverBmpPath, int targetWidth, int targetHeight, bool cropped,
+                     bool originalThresholds, bool landscape) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
@@ -72,8 +74,13 @@ class Epub {
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;
-  std::string getCoverBmpPath(bool cropped = false, bool originalThresholds = false, bool landscape = false) const;
+  // `stack` is its own cache file and does not combine with the crop suffix.
+  std::string getCoverBmpPath(bool cropped = false, bool originalThresholds = false, bool landscape = false,
+                              bool stack = false) const;
   bool generateCoverBmp(bool cropped = false, bool originalThresholds = false, bool landscape = false) const;
+  // Writes a cover fitted to an explicit box. The path is the caller's file, not the standard cache name.
+  bool generateCoverBmpSized(const std::string& outputPath, int targetWidth, int targetHeight, bool cropped,
+                             bool originalThresholds) const;
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height) const;
@@ -95,6 +102,10 @@ class Epub {
   // First spine index whose cumulative size reaches `bytes`, or -1 past the end.
   int getSpineIndexForSize(size_t bytes) const;
   int getSpineIndexForTextReference() const;
+  // Spine item 0 is a page that only holds the cover image. The home screen
+  // already shows that image. False when another spine item does not follow,
+  // or when the document has more than a caption of text.
+  bool leadingSpineIsCoverImage() const;
 
   size_t getBookSize() const;
   float calculateProgress(int currentSpineIndex, float currentSpineRead) const;

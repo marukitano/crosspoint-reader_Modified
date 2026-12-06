@@ -196,11 +196,25 @@ BmpReaderError Bitmap::parseHeaders() {
 }
 
 // packed 2bpp output, 0 = black, 1 = dark gray, 2 = light gray, 3 = white
+bool Bitmap::hasPackedGrayRows() const {
+  return bpp == 2 && (adjustPixel(paletteLum[0]) >> 6) == 0 && (adjustPixel(paletteLum[1]) >> 6) == 1 &&
+         (adjustPixel(paletteLum[2]) >> 6) == 2 && (adjustPixel(paletteLum[3]) >> 6) == 3;
+}
+
 BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
   // Note: rowBuffer should be pre-allocated by the caller to size 'rowBytes'
   if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
 
   prevRowY += 1;
+
+  // Screen-sized cover caches already pack four native levels per byte.
+  if (hasPackedGrayRows()) {
+    const size_t packedBytes = (width + 3) / 4;
+    memcpy(data, rowBuffer, packedBytes);
+    const int remainingPixels = width % 4;
+    if (remainingPixels != 0) data[packedBytes - 1] &= 0xFF << (8 - 2 * remainingPixels);
+    return BmpReaderError::Ok;
+  }
 
   uint8_t* outPtr = data;
   uint8_t currentOutByte = 0;
@@ -337,7 +351,8 @@ BmpReaderError Bitmap::rewindToData() const {
     return BmpReaderError::SeekPixelDataFailed;
   }
 
-  // Reset dithering when rewinding
+  // Reset row-dependent quantization and dithering when rewinding.
+  prevRowY = -1;
   if (fsDitherer) fsDitherer->reset();
   if (atkinsonDitherer) atkinsonDitherer->reset();
 

@@ -224,11 +224,13 @@ bool GifToBmpConverter::gifFileToBmpStreamInternal(HalFile& gifFile, Print& bmpO
 }
 
 bool GifToBmpConverter::gifFileToBmpStream(HalFile& gifFile, Print& bmpOut, bool crop, bool originalThresholds,
-                                           bool landscape) {
-  // Portrait covers swap the panel axes. Landscape keeps the panel's own axes,
-  // which matches GfxRenderer's landscape logical size.
-  const int targetWidth = landscape ? display.getDisplayWidth() : display.getDisplayHeight();
-  const int targetHeight = landscape ? display.getDisplayHeight() : display.getDisplayWidth();
+                                           bool landscape, int targetWidth, int targetHeight) {
+  // An explicit box wins. Otherwise portrait covers swap the panel axes, matching
+  // GfxRenderer's logical size.
+  if (targetWidth <= 0 || targetHeight <= 0) {
+    targetWidth = landscape ? display.getDisplayWidth() : display.getDisplayHeight();
+    targetHeight = landscape ? display.getDisplayHeight() : display.getDisplayWidth();
+  }
   return gifFileToBmpStreamInternal(gifFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
 }
 

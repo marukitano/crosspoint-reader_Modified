@@ -799,9 +799,9 @@ const std::string& Epub::getLanguage() const {
   return bookMetadataCache->coreMetadata.language;
 }
 
-std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds, bool landscape) const {
+std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds, bool landscape, bool stack) const {
   const auto coverFileName = std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") +
-                             (cropped ? "_crop" : "") + (landscape ? "_land" : "");
+                             (stack ? "_stack2" : (cropped ? "_crop" : "")) + (landscape ? "_land" : "");
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
@@ -878,12 +878,20 @@ bool generateGifBmp(const Epub& epub, const std::string& href, const std::string
 }  // namespace
 
 bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscape) const {
-  const auto coverBmpPath = getCoverBmpPath(cropped, originalThresholds, landscape);
-  // Already generated, return true
-  if (Storage.exists(coverBmpPath.c_str())) {
-    return true;
-  }
+  const auto coverBmpPath = getCoverBmpPath(cropped, originalThresholds, landscape, false);
+  if (Storage.exists(coverBmpPath.c_str())) return true;
+  return writeCoverBmp(coverBmpPath, 0, 0, cropped, originalThresholds, landscape);
+}
 
+bool Epub::generateCoverBmpSized(const std::string& outputPath, int targetWidth, int targetHeight, bool cropped,
+                                 bool originalThresholds) const {
+  if (outputPath.empty() || targetWidth <= 0 || targetHeight <= 0) return false;
+  Storage.remove(outputPath.c_str());
+  return writeCoverBmp(outputPath, targetWidth, targetHeight, cropped, originalThresholds, false);
+}
+
+bool Epub::writeCoverBmp(const std::string& coverBmpPath, int targetWidth, int targetHeight, bool cropped,
+                         bool originalThresholds, bool landscape) const {
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
     LOG_ERR("EBP", "Cannot generate cover BMP, cache not loaded");
     return false;
@@ -896,7 +904,8 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, coverBmpPath, 0, cropped, originalThresholds);
+    return Txt::convertCoverImageToBmp(coverImageHref, coverBmpPath, 0, cropped, originalThresholds, targetWidth,
+                                       targetHeight);
   }
 
   if (FsHelpers::hasJpgExtension(coverImageHref)) {
@@ -914,8 +923,8 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
     if (!Storage.openFileForWrite("EBP", coverBmpPath, coverBmp)) {
       return false;
     }
-    const bool success =
-        JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, originalThresholds, landscape);
+    const bool success = JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, originalThresholds,
+                                                                 landscape, targetWidth, targetHeight);
     // Explicitly close() files before calling Storage.remove()
     coverJpg.close();
     coverBmp.close();
@@ -944,8 +953,8 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
     if (!Storage.openFileForWrite("EBP", coverBmpPath, coverBmp)) {
       return false;
     }
-    const bool success =
-        PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, originalThresholds, landscape);
+    const bool success = PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, originalThresholds,
+                                                               landscape, targetWidth, targetHeight);
     // Explicitly close() files before calling Storage.remove()
     coverPng.close();
     coverBmp.close();
@@ -961,8 +970,10 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds, bool landscap
 
   if (FsHelpers::hasGifExtension(coverImageHref)) {
     return generateGifBmp(
-        *this, coverImageHref, coverBmpPath, [cropped, originalThresholds, landscape](HalFile& gif, Print& bmp) {
-          return GifToBmpConverter::gifFileToBmpStream(gif, bmp, cropped, originalThresholds, landscape);
+        *this, coverImageHref, coverBmpPath,
+        [cropped, originalThresholds, landscape, targetWidth, targetHeight](HalFile& gif, Print& bmp) {
+          return GifToBmpConverter::gifFileToBmpStream(gif, bmp, cropped, originalThresholds, landscape, targetWidth,
+                                                       targetHeight);
         });
   }
 
@@ -1267,6 +1278,73 @@ size_t Epub::getBookSize() const {
   return getCumulativeSpineItemSize(getSpineItemsCount() - 1);
 }
 
+namespace {
+
+bool tagIs(const uint8_t* data, const size_t size, const size_t at, const char* name, const bool closing) {
+  if (at >= size || data[at] != '<') return false;
+  size_t i = at + 1;
+  if (closing) {
+    if (i >= size || data[i] != '/') return false;
+    ++i;
+  } else if (i < size && data[i] == '/') {
+    return false;
+  }
+  for (size_t k = 0; name[k] != '\0'; ++k, ++i) {
+    if (i >= size) return false;
+    unsigned char c = data[i];
+    if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+    if (c != static_cast<unsigned char>(name[k])) return false;
+  }
+  if (i >= size) return true;
+  const unsigned char end = data[i];
+  return end == '>' || end == '/' || end == ' ' || end == '\t' || end == '\n' || end == '\r';
+}
+
+// A cover page is an image with at most a caption. Style and script text does
+// not count: the X4 cover page is a short stylesheet plus one <img>.
+bool coverImageDocument(const uint8_t* data, const size_t size) {
+  constexpr size_t kMaxCaption = 40;
+  bool hasImage = false;
+  size_t textChars = 0;
+  bool inTag = false;
+  int skipElement = 0;
+  for (size_t i = 0; i < size; ++i) {
+    const unsigned char c = data[i];
+    if (c == '<') {
+      if (skipElement == 0 && !inTag) {
+        if (tagIs(data, size, i, "img", false) || tagIs(data, size, i, "image", false) ||
+            tagIs(data, size, i, "svg", false)) {
+          hasImage = true;
+        } else if (tagIs(data, size, i, "style", false)) {
+          skipElement = 1;
+        } else if (tagIs(data, size, i, "script", false)) {
+          skipElement = 2;
+        } else if (tagIs(data, size, i, "title", false)) {
+          skipElement = 3;
+        }
+      } else if (skipElement == 1 && tagIs(data, size, i, "style", true)) {
+        skipElement = 0;
+      } else if (skipElement == 2 && tagIs(data, size, i, "script", true)) {
+        skipElement = 0;
+      } else if (skipElement == 3 && tagIs(data, size, i, "title", true)) {
+        skipElement = 0;
+      }
+      inTag = true;
+      continue;
+    }
+    if (c == '>') {
+      inTag = false;
+      continue;
+    }
+    if (inTag || skipElement != 0) continue;
+    if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
+    if (++textChars > kMaxCaption) return false;
+  }
+  return hasImage;
+}
+
+}  // namespace
+
 int Epub::getSpineIndexForTextReference() const {
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
     LOG_ERR("EBP", "getSpineIndexForTextReference called but cache not loaded");
@@ -1293,6 +1371,32 @@ int Epub::getSpineIndexForTextReference() const {
   // This should not happen, as we checked for empty textReferenceHref earlier
   LOG_DBG("EBP", "Section not found for text reference");
   return 0;
+}
+
+bool Epub::leadingSpineIsCoverImage() const {
+  if (!bookMetadataCache || !bookMetadataCache->isLoaded() || getSpineItemsCount() < 2) return false;
+
+  const std::string href = getSpineItem(0).href;
+  if (href.empty()) return false;
+  if (FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href) || FsHelpers::hasGifExtension(href)) {
+    return true;
+  }
+
+  // The document is read whole. A cover page is a few hundred bytes; anything
+  // past this cap is a chapter and stays. 8KB, freed before return, only when
+  // the open position is still spine 0.
+  constexpr size_t kMaxCoverDoc = 8192;
+  size_t itemSize = getCumulativeSpineItemSize(0);
+  if (itemSize == 0 && !getItemSize(href, &itemSize)) return false;
+  if (itemSize == 0 || itemSize > kMaxCoverDoc) return false;
+
+  size_t got = 0;
+  uint8_t* data = readItemContentsToBytes(href, &got, false);
+  if (!data) return false;
+  const size_t n = got < itemSize ? got : itemSize;
+  const bool cover = coverImageDocument(data, n);
+  free(data);
+  return cover;
 }
 
 // Calculate progress in book (returns 0.0-1.0)
